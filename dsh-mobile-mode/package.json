@@ -1,0 +1,33 @@
+{
+  "name": "dsh-mobile-mode",
+  "version": "0.1.0",
+  "description": "DSH Web 手机布局插件：单列对话、侧栏滑入抽屉、全屏设置面板（桌面端零影响，不改核心源码）",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.1-rc.2"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "files": [
+    "lib/**/*.js",
+    "cordis.patch.yml",
+    "package.json",
+    "README.md"
+  ]
+}
