@@ -1,6 +1,7 @@
 {
   "name": "dsh-mobile-mode",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "DSH Web 手机布局插件：单列对话、侧栏滑入抽屉、全屏设置面板（桌面端零影响，不改核心源码）",
   "type": "module",
   "main": "lib/index.js",
