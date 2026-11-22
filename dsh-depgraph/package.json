@@ -1,0 +1,62 @@
+{
+  "name": "dsh-depgraph",
+  "version": "1.9.0",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "description": "Dependency Sandbox for DeepSeek Harness: a scanned dependency graph of the machine (local and remote, containers and nginx included), a 3D starfield view, an impact tool the agent must call before changing anything, a rehearsal that answers \"if I change this, who gets hurt?\", a deterministic decision gate (laya), numbered choice questions raised through the host's own answerer, judge-assisted ordering for the ambiguous half of a question, applied to the question actually being asked, a resident classifier that is warm while the agent works and gone after a short idle, a node-level choice memory, and an optional laya model that classifies the relations the scanner could not prove.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "lib/**/*.js",
+    "tools/**/*.py",
+    "cordis.patch.yml",
+    "README.md",
+    "README.zh.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "package.json",
+    "icon.svg",
+    "locale/*.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.3 <0.3.0"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.1-rc.3 <0.3.0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    },
+    "plugin": {
+      "schemaVersion": 1,
+      "category": "ui",
+      "displayName": {
+        "en": "Dependency Sandbox",
+        "zh-CN": "依赖沙盒"
+      },
+      "summary": {
+        "en": "A scanned dependency graph of this machine (ports, tunnels, relays, domains, certs, agent bindings) in a 3D starfield, plus a depgraph tool that answers \"if I change this, what breaks?\".",
+        "zh-CN": "扫描本机得到依赖图谱（端口、隧道、中转、域名、证书、智能体绑定），3D 星空呈现，并用 depgraph 工具回答「改这里会影响谁」。"
+      }
+    }
+  }
+}

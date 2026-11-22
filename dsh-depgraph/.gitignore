@@ -1,0 +1,8 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.node_modules/
+CHANGELOG_DEV.md
+DEPLOY_STATUS.md

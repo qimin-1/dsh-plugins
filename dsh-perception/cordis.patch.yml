@@ -1,0 +1,6 @@
+- insert:
+    - id: perception
+      name: dsh-perception
+      config:
+        skeletonMaxNodes: 5000
+        skeletonBudgetTokens: 20000

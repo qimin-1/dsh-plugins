@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Dependency sandbox",
+    "description": "Scans this machine and its ssh hosts into a dependency graph (ports, tunnels, relays, domains, certs, agent bindings) shown as a 3D starfield, with an impact tool the agent calls before changing anything, a change rehearsal, a deterministic decision gate, numbered choice questions, and a node-level choice memory. Secrets never enter the graph: only names, paths and host:ports are recorded."
+  }
+}

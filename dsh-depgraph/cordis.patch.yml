@@ -1,0 +1,7 @@
+- insert:
+    - id: depgraph
+      name: dsh-depgraph
+      config:
+        scanEveryHours: 6
+        bootScanIfOlderHours: 1
+        probeRemotes: true

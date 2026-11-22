@@ -11,6 +11,9 @@
 | [dsh-usage-monitor](dsh-usage-monitor/) | 0.1.1 | 悬浮用量面板：窗口角落常驻，显示 Go / DeepSeek / New API 用量 |
 | [dsh-wallpaper-plus](dsh-wallpaper-plus/) | 0.1.4 | 全屏壁纸：支持图片或短视频作背景，导入视频自动切暗色，可切换视频声音 |
 | [dsh-mobile-mode](dsh-mobile-mode/) | 0.1.0 | Web 端手机布局：单列对话、侧栏滑入抽屉、全屏设置面板（视口 < 768px 生效，桌面端零影响） |
+| [dsh-depgraph](dsh-depgraph/) | 1.9.0 | 依赖沙盘：扫描本机与远程的依赖图（含容器、nginx、证书），3D 星场视图，改动前先算影响面 |
+| [dsh-memory](dsh-memory/) | 0.1.6 | 长期记忆：三个存储（关于你 / 做过的事 / 它自己），每轮全量注入，后台从会话日志整理 |
+| [dsh-perception](dsh-perception/) | 1.1.0 | 感知档案：分层环境知识树，配套完整 Web 编辑器 |
 
 ## 安装
 

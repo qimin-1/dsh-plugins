@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Dependency Sandbox">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="80%">
+      <stop offset="0%" stop-color="#101a3a"/>
+      <stop offset="60%" stop-color="#070b1e"/>
+      <stop offset="100%" stop-color="#02030a"/>
+    </radialGradient>
+    <radialGradient id="cyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#7fe9ff"/>
+      <stop offset="100%" stop-color="#1f9fc4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amber" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#ffd479"/>
+      <stop offset="100%" stop-color="#c4881f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#c7a6ff"/>
+      <stop offset="100%" stop-color="#7a4fc4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="url(#bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="none" stroke="#2a3a6a" stroke-width="1.5"/>
+  <g fill="#9fb4e8">
+    <circle cx="24" cy="30" r="1" opacity="0.7"/>
+    <circle cx="104" cy="26" r="1.2" opacity="0.6"/>
+    <circle cx="100" cy="100" r="1" opacity="0.5"/>
+    <circle cx="30" cy="102" r="1.1" opacity="0.6"/>
+    <circle cx="64" cy="18" r="0.9" opacity="0.5"/>
+  </g>
+  <g stroke="#5f7fc0" stroke-width="1.6" opacity="0.85" stroke-linecap="round">
+    <line x1="64" y1="64" x2="36" y2="42"/>
+    <line x1="64" y1="64" x2="94" y2="46"/>
+    <line x1="64" y1="64" x2="42" y2="92"/>
+    <line x1="64" y1="64" x2="92" y2="90"/>
+    <line x1="36" y1="42" x2="94" y2="46"/>
+    <line x1="42" y1="92" x2="92" y2="90"/>
+  </g>
+  <circle cx="36" cy="42" r="13" fill="url(#violet)"/>
+  <circle cx="94" cy="46" r="12" fill="url(#amber)"/>
+  <circle cx="42" cy="92" r="11" fill="url(#amber)"/>
+  <circle cx="92" cy="90" r="12" fill="url(#violet)"/>
+  <circle cx="64" cy="64" r="20" fill="url(#cyan)"/>
+  <g fill="#ffffff">
+    <circle cx="36" cy="42" r="3"/>
+    <circle cx="94" cy="46" r="2.6"/>
+    <circle cx="42" cy="92" r="2.4"/>
+    <circle cx="92" cy="90" r="2.6"/>
+    <circle cx="64" cy="64" r="4.4"/>
+  </g>
+</svg>

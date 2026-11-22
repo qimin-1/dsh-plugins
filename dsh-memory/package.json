@@ -1,0 +1,60 @@
+{
+  "name": "dsh-memory",
+  "version": "0.1.6",
+  "license": "MIT",
+  "description": "Long-term memory for DeepSeek Harness: three stores (about you / the work / itself), full injection every turn, background consolidation read straight from the session logs that can only add, update or merge, plus entity cards.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md",
+    "README.zh.md",
+    "CHANGELOG.md",
+    "package.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "probe": "node test/live_probe.mjs",
+    "sessions": "node test/sessions_probe.mjs",
+    "e2e": "node test/e2e_live.mjs",
+    "replay": "node test/replay_span.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.3 <0.3.0"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.1-rc.3 <0.3.0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    },
+    "plugin": {
+      "schemaVersion": 1,
+      "category": "ui",
+      "displayName": {
+        "en": "Long-term Memory",
+        "zh-CN": "长期记忆"
+      },
+      "summary": {
+        "en": "Three stores that ride in every request: what is known about you, the work record (conventions / episodes / decisions), and the agent's own notes. A background pass reads finished session logs from disk — no live session needed — and can only add, update or merge. Entity cards keep the people, projects, tools and failed approaches.",
+        "zh-CN": "三份每轮都随请求发出的记忆：关于你的事实、工作记录（序/事/判）、和它自己写下的笔记。后台整理直接读磁盘上的会话日志，不依赖会话开着，只能 add/update/merge。实体卡另记人物、项目、技术、失败经验。"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+- insert:
+    - id: memory
+      name: dsh-memory
+      config:
+        # 三个 store 每轮全量注入的 token 上限（是上限不是目标）
+        memoryBudget: 350000
+        workBudget: 200000
+        selfBudget: 100000
+        # 钉住的条目单独一段，排在所有事实之前
+        standingBudget: 20000
+        # 一轮结束后等这么久再整理（连续几轮会合并成一次）
+        idleMs: 30000
+        # 后台补扫周期：接住重启、休眠、定时器没跑到的情况
+        sweepMs: 120000
+        # 整理模型留空 = 复用该会话当时用的模型
+        provider: ''
+        model: ''

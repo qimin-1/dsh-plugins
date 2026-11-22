@@ -1,0 +1,55 @@
+{
+  "name": "dsh-perception",
+  "version": "1.1.0",
+  "license": "MIT",
+  "description": "Perception Archive for DeepSeek Harness: a hierarchical environment knowledge tree with a full web editor.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/framework.txt",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md",
+    "package.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.3 <0.3.0"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.1-rc.3 <0.3.0"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    },
+    "plugin": {
+      "schemaVersion": 1,
+      "category": "ui",
+      "displayName": {
+        "en": "Perception Archive",
+        "zh-CN": "感知档案"
+      },
+      "summary": {
+        "en": "A hierarchical environment knowledge tree, editable in the web UI and used by the agent through the perception tool.",
+        "zh-CN": "分层环境知识树：网页里编辑，agent 通过 perception 工具使用。"
+      }
+    }
+  }
+}
