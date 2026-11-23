@@ -1,8 +1,15 @@
 # dsh-plugins
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的一组独立插件，都以 **cordis 补丁**形式安装，不改 DSH 核心源码，DSH 升级不会被覆盖。
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 8 个插件，全部以 **cordis 补丁**形式安装：不改 DSH 核心源码，DSH 升级不会被覆盖，每个插件都能单独装、单独卸。
 
-## 插件列表
+这些插件分两类，用途和上手成本不一样：
+
+- **界面增强**（5 个）——换外观、加提示音、改布局。装上立刻生效，基本没有配置项。
+- **能力扩展**（3 个）——给 agent 补上它本来没有的东西：记得住人、看得懂环境、改之前先算影响。这几个要花点时间配，配好之后改变的是 agent 的工作方式。
+
+---
+
+## 界面增强
 
 | 插件 | 版本 | 作用 |
 |---|---|---|
@@ -11,13 +18,53 @@
 | [dsh-usage-monitor](dsh-usage-monitor/) | 0.1.1 | 悬浮用量面板：窗口角落常驻，显示 Go / DeepSeek / New API 用量 |
 | [dsh-wallpaper-plus](dsh-wallpaper-plus/) | 0.1.4 | 全屏壁纸：支持图片或短视频作背景，导入视频自动切暗色，可切换视频声音 |
 | [dsh-mobile-mode](dsh-mobile-mode/) | 0.1.0 | Web 端手机布局：单列对话、侧栏滑入抽屉、全屏设置面板（视口 < 768px 生效，桌面端零影响） |
-| [dsh-depgraph](dsh-depgraph/) | 1.9.0 | 依赖沙盘：扫描本机与远程的依赖图（含容器、nginx、证书），3D 星场视图，改动前先算影响面 |
-| [dsh-memory](dsh-memory/) | 0.1.6 | 长期记忆：三个存储（关于你 / 做过的事 / 它自己），每轮全量注入，后台从会话日志整理 |
-| [dsh-perception](dsh-perception/) | 1.1.0 | 感知档案：分层环境知识树，配套完整 Web 编辑器 |
+
+## 能力扩展
+
+| 插件 | 版本 | 作用 |
+|---|---|---|
+| [dsh-depgraph](dsh-depgraph/) | 1.9.0 | 依赖沙盘：把机器上真实的依赖关系扫出来画成 3D 星图，给 agent 一个「改这里会影响谁」的工具 |
+| [dsh-memory](dsh-memory/) | 0.1.6 | 长期记忆：三份记忆（关于你 / 做过的事 / 它自己写的）每轮整块注入，后台从会话日志自动整理 |
+| [dsh-perception](dsh-perception/) | 1.1.0 | 感知档案：一棵会自己长大的环境知识树，只把标题骨架放进系统提示词，细节按需读取 |
+
+---
+
+## 能力扩展：三个插件各自解决什么
+
+### dsh-depgraph —— 改东西之前，先知道会打断谁
+
+环境里总有看不见的依赖：隧道指向端口，域名指向 vhost，agent 的配置指向某个中转。没人能把它们全装在脑子里，于是改动总会打断一些「没人记得还有关联」的东西。
+
+常见做法是手工维护一份清单，一周内必然烂掉。这个插件的做法相反：**现实是唯一真相源，图谱只是可重建的缓存**。它直接扫描机器（本机、远程、容器、nginx、证书），把结果画成 3D 星场，并给 agent 一个必须在改动前调用的影响面工具，外加一个「预演：如果改这个，谁会受伤」的模拟。
+
+前置条件：
+
+- 扫描本机依赖**不需要额外权限**
+- 扫远程主机需要 SSH 能免密登录（可选，只扫本机也能用）
+- `/var/lib/depgraph` 的 root 侧快照是可选的，用于补端口/cgroup 这类普通用户读不到的信息
+- `laya` 关系分类器需要一个 Python 解释器，用于判断扫描没能确定的那部分关系（可选，纯本地，不上传）
+
+### dsh-memory —— 它记得你，而不是记得关键词
+
+按**陪伴型助手**的需要设计，不是按搜索引擎的需要设计。三份记忆每轮都随请求整块发出——关于你的事实、工作记录、和它自己写下的笔记；钉住的条目单独抽成一段 `【Standing instructions】` 放在最前面。
+
+后台整理**直接读磁盘上的会话日志**，把它们变成 `add` / `update` / `merge` 三种操作。**没有删除**：模型不能因为「觉得这条过时了」就丢掉你的记忆，`remove` 只在用户明确要求时才用。
+
+这个设计的前提是：**需要它去搜的记忆，就是它可能搜不到的记忆。**
+
+### dsh-perception —— 一棵会自己长大的环境地图
+
+把「这台机器上值得记住的一切」按一套固定语法挂成树。每轮只把**标题骨架**注入系统提示词，细节留在工具后面按需读取——所以树可以长得很大而不吃掉上下文预算。超出预算时会显式追加 `… (+N more nodes not shown here …)`，从不静默截断。
+
+`_framework` 节点建树时自动种入，存着这套树的语法说明，全体只读。`perception` 工具提供 7 个动作：`tree` / `read` / `add` / `update` / `delete` / `archive` / `restore`。
+
+设计取自 `lin渊` 安卓端的「感知档案」功能，这里是同一套设计在 DSH 上的重写——**不是数据迁移，也没有和手机联动**。
+
+---
 
 ## 安装
 
-每个插件都是独立包，进到对应目录看 README，通用装法是：
+每个插件都是独立包，通用装法：
 
 ```bash
 dsh plugin --profile web add <插件名>
@@ -27,13 +74,25 @@ dsh plugin --profile web add <插件名>
 
 ```bash
 dsh plugin --profile web add dsh-card-color
+dsh plugin --profile web add dsh-memory
 ```
 
-装完去 DSH 的设置面板找到对应开关（如 `设置 → 通用 → 回复卡片配色`）。
+装完去 DSH 的设置面板找对应开关（如 `设置 → 通用 → 回复卡片配色`）。
+
+**每个插件的具体配置、权限要求和已知限制，看各自目录下的 README**：有中文版的看 `README.zh.md`，`dsh-mobile-mode` 和 `dsh-perception` 只有中文 `README.md`。
 
 ## 仓库结构
 
-每个子目录都是一个独立 npm 包，自带 `package.json`、`cordis.patch.yml`、`lib/`（已构建产物，可直接用）、`README.md` / `README.zh.md`、`LICENSE` 和 `screenshots/`。
+每个子目录都是一个独立 npm 包，包含：
+
+| 内容 | 说明 |
+|---|---|
+| `package.json` | 包元信息，含 `license` 与 `files` 白名单 |
+| `cordis.patch.yml` | 补丁声明，决定装进 DSH 的哪个位置 |
+| `lib/` | **已构建产物，可直接用**，不需要自己编译 |
+| `README.md` / `README.zh.md` | 插件自己的文档 |
+| `LICENSE` | MIT |
+| `test/` | 单元测试（部分插件带），进目录跑 `npm test` |
 
 插件之间互不依赖，可以只取其中一个用。
 
