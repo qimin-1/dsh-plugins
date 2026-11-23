@@ -2,7 +2,7 @@
   "name": "dsh-perception",
   "version": "1.1.0",
   "license": "MIT",
-  "description": "Perception Archive for DeepSeek Harness: a hierarchical environment knowledge tree with a full web editor.",
+  "description": "感知档案：分层环境知识树，只注入标题骨架，细节按需读取",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

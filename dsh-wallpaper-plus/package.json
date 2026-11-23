@@ -1,7 +1,7 @@
 {
   "name": "dsh-wallpaper-plus",
   "version": "0.1.4",
-  "description": "Fullscreen wallpaper for DeepSeek Harness: image or short video, auto dark mode, video audio toggle.",
+  "description": "全屏壁纸：图片或短视频作背景，自动切暗色，可控制视频声音",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

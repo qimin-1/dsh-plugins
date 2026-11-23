@@ -1,7 +1,7 @@
 {
   "name": "dsh-event-sounds",
   "version": "0.1.4",
-  "description": "Event notification sounds for DeepSeek Harness: task-done / question / approval cues (WebAudio, no audio assets).",
+  "description": "事件提示音：任务完成 / 提问 / 请求审批时播放（WebAudio 合成，无音频文件）",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

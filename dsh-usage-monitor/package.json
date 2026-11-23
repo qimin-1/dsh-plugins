@@ -1,7 +1,7 @@
 {
   "name": "dsh-usage-monitor",
   "version": "0.1.1",
-  "description": "In-window floating usage dashboard for DeepSeek Harness (Go / DeepSeek / New API usage).",
+  "description": "悬浮用量面板：窗口角落常驻，显示 Go / DeepSeek / New API 用量",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

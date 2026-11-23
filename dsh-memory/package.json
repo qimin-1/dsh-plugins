@@ -2,7 +2,7 @@
   "name": "dsh-memory",
   "version": "0.1.6",
   "license": "MIT",
-  "description": "Long-term memory for DeepSeek Harness: three stores (about you / the work / itself), full injection every turn, background consolidation read straight from the session logs that can only add, update or merge, plus entity cards.",
+  "description": "长期记忆：三份记忆每轮全量注入，后台从会话日志自动整理",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

@@ -3,7 +3,7 @@
   "version": "1.9.0",
   "license": "MIT",
   "icon": "icon.svg",
-  "description": "Dependency Sandbox for DeepSeek Harness: a scanned dependency graph of the machine (local and remote, containers and nginx included), a 3D starfield view, an impact tool the agent must call before changing anything, a rehearsal that answers \"if I change this, who gets hurt?\", a deterministic decision gate (laya), numbered choice questions raised through the host's own answerer, judge-assisted ordering for the ambiguous half of a question, applied to the question actually being asked, a resident classifier that is warm while the agent works and gone after a short idle, a node-level choice memory, and an optional laya model that classifies the relations the scanner could not prove.",
+  "description": "依赖沙盘：扫描本机与远程依赖图，3D 星场视图，改动前先算影响面",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

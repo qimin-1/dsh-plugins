@@ -1,7 +1,7 @@
 {
   "name": "dsh-card-color",
   "version": "0.1.4",
-  "description": "Assistant reply-card color for DeepSeek Harness: soft-pastel presets with auto-follow theme.",
+  "description": "AI 回复卡片配色：柔和马卡龙预设，跟随亮/暗主题自动切换",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
