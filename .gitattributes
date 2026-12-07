@@ -1,0 +1,20 @@
+# Normalize line endings so a Windows or macOS contributor does not produce a
+# whole-file diff. Sources are LF in the repository; only files that must carry
+# CRLF for a Windows tool are listed with an explicit attribute.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.zip binary
+*.jar binary
+*.aar binary
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

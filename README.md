@@ -94,10 +94,30 @@ dsh plugin --profile web add dsh-memory
 | `cordis.patch.yml` | 补丁声明，决定装进 DSH 的哪个位置 |
 | `lib/` | **已构建产物，可直接用**，不需要自己编译 |
 | `README.md` / `README.zh.md` | 插件自己的文档 |
+| `CHANGELOG.md` | 该插件的改动记录 |
 | `LICENSE` | MIT |
 | `test/` | 单元测试（部分插件带），进目录跑 `npm test` |
 
 插件之间互不依赖，可以只取其中一个用。
+
+## 开发与贡献
+
+- 每个插件独立开发，没有根级 workspace：`cd dsh-<名字>` 后跑它自己 `package.json` 里声明的检查命令（`npm test` 或 `npm run check`）。
+- 加新插件、改现有插件、提交规范的完整说明见 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+- 插件怎么被 DSH 加载、两半（host / browser）的职责边界、以及为什么升级 DSH 不会覆盖它们，见 **[ARCHITECTURE.md](ARCHITECTURE.md)**。
+- 安全问题的报告方式和设计上的安全承诺，见 **[SECURITY.md](SECURITY.md)**。
+- 所有测试都可离线运行：不需要真实服务器、账号或密钥。
+
+## 版本与兼容性
+
+各插件在 `package.json` 的 `engines.dsh` 里声明已验证的 DSH 范围：
+
+| 插件 | DSH 范围 |
+|---|---|
+| `dsh-card-color` / `dsh-event-sounds` / `dsh-wallpaper-plus` | `>=0.2.1-rc.2` |
+| `dsh-memory` / `dsh-perception` / `dsh-depgraph` | `>=0.2.1-rc.3 <0.3.0` |
+
+超出声明范围的 DSH 版本可能不可用；升级 DSH 后插件没反应，先核对这一项。
 
 ## 许可
 
