@@ -1,5 +1,7 @@
 # dsh-plugins
 
+[参与开发](CONTRIBUTING.md) · [架构](ARCHITECTURE.md) · [安全](SECURITY.md)
+
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 8 个插件，全部以 **cordis 补丁**形式安装：不改 DSH 核心源码，DSH 升级不会被覆盖，每个插件都能单独装、单独卸。
 
 这里面多数东西很小——配色、提示音、壁纸，装上就完事。**真正有分量的是三个**：它们让 agent 记得住人、看得懂环境、动手之前先知道自己会打断谁。
