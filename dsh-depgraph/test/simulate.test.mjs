@@ -7,7 +7,7 @@ function fixture() {
   // tunnel(newapi) → svc:new-api → host; domain → tunnel; agent → endpoint → svc
   return {
     scannedAt: 1770000000000,
-    host: { hostname: 'laptop', alias: 'lan105', os: '', kernel: '', cpu: '', cores: 0, memGB: 0, diskPct: 0, uptime: '' },
+    host: { hostname: 'laptop', alias: 'laptopA', os: '', kernel: '', cpu: '', cores: 0, memGB: 0, diskPct: 0, uptime: '' },
     ports: [
       { port: 51829, proc: 'new-api', pid: 20, unit: 'new-api.service', container: '', addr: '*', uid: 1000 },
       { port: 3081, proc: 'node', pid: 21, unit: 'dsh-web.service', container: '', addr: '*', uid: 1000 },

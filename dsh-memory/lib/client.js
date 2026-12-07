@@ -636,10 +636,10 @@ window.__ModuleLoader__.load({
             : null,
           onRemove
             ? h(IconButton, {
-                title: '删掉这张卡。不可撤销。',
+                title: '移入回收站，可恢复。',
                 danger: true,
                 onClick: () => {
-                  if (confirm(`删掉实体卡「${entity.name}」？\n\n删除不能撤销。下次对话再提到它，会重新建一张。`)) {
+                  if (confirm(`把实体卡「${entity.name}」移入回收站？\n\n可以在页头「回收站」里恢复；彻底删除只能在回收站里做。`)) {
                     onRemove(entity.id)
                   }
                 },
@@ -655,7 +655,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Entry({ entry, onPin, onArchive, onEdit, onRemove }) {
+    function Entry({ entry, onPin, onArchive, onEdit, onRemove, selectable, selected, onTogglePick }) {
       const [open, setOpen] = useState(false)
       const [draft, setDraft] = useState(entry.content)
       const [busy, setBusy] = useState(false)
@@ -679,7 +679,7 @@ window.__ModuleLoader__.load({
       }
 
       const sameFact = async () => {
-        const text = prompt('把新信息并进这一条（会自动拼接，不替换原文）：', '')
+        const text = prompt('把新信息并进这一条：', '')
         if (text == null) return
         if (!text.trim()) return
         setBusy(true); setErr('')
@@ -701,6 +701,15 @@ window.__ModuleLoader__.load({
         },
       },
         h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
+          selectable && entry.archived
+            ? h('input', {
+                type: 'checkbox',
+                checked: !!selected,
+                onChange: () => onTogglePick && onTogglePick(entry.id),
+                title: '选中这条已归档记忆',
+                style: { marginTop: 3, cursor: 'pointer', flex: 'none' },
+              })
+            : null,
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 } },
               h(Chip, { label: entry.dim, color: dimColor(entry.dim) }),
@@ -710,7 +719,7 @@ window.__ModuleLoader__.load({
               // 4.5:1 bar as the dimension chips. `C.warn` is a status colour
               // for borders and fills on white; as 11px text it measured 2.15:1,
               // which is why this uses a deeper amber of its own.
-              isCorrection ? h(Chip, { label: '只追加', color: C.warnText, title: '纠正不可改写——这是设计，不是限制' }) : null,
+              isCorrection ? h(Chip, { label: '只追加', color: C.warnText, title: '纠正只追加' }) : null,
               // The age is the entry's age; the tail says when it last reached a
               // request. An entry written months ago but injected every turn is
               // not stale, and the two numbers together are what show that.
@@ -765,10 +774,10 @@ window.__ModuleLoader__.load({
             onClick: () => onArchive(entry.id, !entry.archived),
           }, entry.archived ? '恢复' : '归档'),
           h(IconButton, {
-            title: '真正删除。不可撤销。',
+            title: '移入回收站，可恢复。',
             danger: true,
             onClick: () => {
-              if (confirm(`真的删掉这条？\n\n${entry.content}\n\n删除不能撤销。如果只是不想让它出现在提示词里，用「归档」。`)) {
+              if (confirm(`把这条移入回收站？\n\n${entry.content}\n\n可以在页头「回收站」里恢复；彻底删除只能在回收站里做。如果只是不想让它出现在提示词里，用「归档」。`)) {
                 onRemove(entry.id)
               }
             },
@@ -1293,8 +1302,7 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         style: {
-          position: 'relative', width: '100%',
-          height: 'clamp(380px, 56vh, 620px)',
+          position: 'relative', flex: 1, minWidth: 0, minHeight: 0,
           borderRadius: 12, overflow: 'hidden',
           border: `1px solid ${C.line}`, background: GRAPH.bg2,
         },
@@ -1313,8 +1321,7 @@ window.__ModuleLoader__.load({
               },
             },
               h('div', { style: { fontSize: 15, fontWeight: 600, color: '#ffffff' } }, '星空还没点亮'),
-              h('div', null, '聊点实际的，或点右上角「＋ 新增」写一条记忆——'),
-              h('div', null, '它会化作一颗星，提到的实体也会被连成线。'),
+              h('div', null, '还没有记忆。'),
             )
           : null,
 
@@ -1328,7 +1335,6 @@ window.__ModuleLoader__.load({
         },
           h('div', { style: { color: C.text, fontWeight: 600, fontSize: 12 } },
             `记忆之星 ${memCount} · 实体 ${entCount} · 连线 ${graph.edges.length}`),
-          h('div', null, '拖动旋转 · 滚轮缩放 · 点击星点查看详情'),
         ),
 
         // controls
@@ -1431,6 +1437,29 @@ window.__ModuleLoader__.load({
       /** 'graph' (the star chart, the default landing view), 'entries' or 'entities'. */
       const [tab, setTab] = useState('graph')
       const [scanNote, setScanNote] = useState('')
+      /** The consolidator's model: the one install-level choice this panel owns. */
+      const [modelOpen, setModelOpen] = useState(false)
+      const [modelList, setModelList] = useState(null)
+      const [modelChoice, setModelChoice] = useState({ provider: '', model: '' })
+      const [modelErr, setModelErr] = useState('')
+      const [modelBusy, setModelBusy] = useState(false)
+      /** Filters and batch selection for the list views. */
+      const [pinnedOnly, setPinnedOnly] = useState(false)
+      const [picked, setPicked] = useState(() => new Set())
+      /** One short line of feedback after an action; empty means hidden. */
+      const [toast, setToast] = useState('')
+      const toastTimer = React.useRef(null)
+      const importRef = React.useRef(null)
+      /** The injected block, read-only, plus the self-checks that go with it. */
+      const [previewOpen, setPreviewOpen] = useState(false)
+      const [preview, setPreview] = useState(null)
+      const [previewErr, setPreviewErr] = useState('')
+      const [previewBusy, setPreviewBusy] = useState(false)
+      /** Soft-deleted records waiting for a decision. */
+      const [trashOpen, setTrashOpen] = useState(false)
+      const [trash, setTrash] = useState(null)
+      const [trashErr, setTrashErr] = useState('')
+      const [trashBusy, setTrashBusy] = useState(false)
 
       const load = useCallback(async () => {
         try {
@@ -1449,6 +1478,232 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { void load() }, [load])
+
+      /** Open the model picker with the saved choice, then the host's catalogue. */
+      const openModel = async () => {
+        setModelOpen(true)
+        setModelErr('')
+        setModelList(null)
+        try {
+          const saved = await getJson('/api/memory/settings')
+          setModelChoice({
+            provider: (saved.saved && saved.saved.provider) || '',
+            model: (saved.saved && saved.saved.model) || '',
+          })
+          if (saved.error) setModelErr(saved.error)
+        } catch (e) {
+          setModelErr(e.message || String(e))
+        }
+        try {
+          const list = await getJson('/api/memory/models')
+          setModelList(Array.isArray(list.providers) ? list.providers : [])
+        } catch (e) {
+          setModelList([])
+          setModelErr((prev) => prev || e.message || String(e))
+        }
+      }
+
+      const saveModel = async () => {
+        setModelBusy(true)
+        setModelErr('')
+        try {
+          await postJson('/api/memory/settings', modelChoice)
+          setModelOpen(false)
+          await load()
+        } catch (e) {
+          setModelErr(e.message || String(e))
+        } finally {
+          setModelBusy(false)
+        }
+      }
+
+      /** Show the exact block the next request carries; nothing is written. */
+      const openPreview = async () => {
+        setPreviewOpen(true)
+        setPreviewErr('')
+        setPreviewBusy(true)
+        try {
+          setPreview(await getJson('/api/memory/preview'))
+        } catch (e) {
+          setPreviewErr(e.message || String(e))
+        } finally {
+          setPreviewBusy(false)
+        }
+      }
+
+      const copyPreview = async () => {
+        const text = preview && preview.text
+        if (!text) return
+        try {
+          await navigator.clipboard.writeText(text)
+          flash('已复制注入内容')
+        } catch {
+          // The clipboard API needs a secure context and a permission; a
+          // selection is the fallback that works in every browser.
+          const box = document.createElement('textarea')
+          box.value = text
+          document.body.appendChild(box)
+          box.select()
+          try {
+            document.execCommand('copy')
+            flash('已复制注入内容')
+          } catch {
+            setPreviewErr('复制失败，请在文本框里手动全选')
+          }
+          box.remove()
+        }
+      }
+
+      const openTrash = async () => {
+        setTrashOpen(true)
+        setTrashErr('')
+        setTrashBusy(true)
+        try {
+          setTrash(await getJson('/api/memory/trash'))
+        } catch (e) {
+          setTrashErr(e.message || String(e))
+        } finally {
+          setTrashBusy(false)
+        }
+      }
+
+      const trashAct = async (action, kind, id) => {
+        setTrashBusy(true)
+        setTrashErr('')
+        try {
+          const r = await postJson('/api/memory/trash', { action, kind, id })
+          if (action === 'restore') flash('已恢复 1 条')
+          else if (action === 'purge') flash('已彻底删除 1 条')
+          else {
+            const n = (r.removed && (Number(r.removed.entries) + Number(r.removed.entities))) || 0
+            flash(`已清空 ${n} 条`)
+          }
+          await load()
+          setTrash(await getJson('/api/memory/trash'))
+        } catch (e) {
+          setTrashErr(e.message || String(e))
+        } finally {
+          setTrashBusy(false)
+        }
+      }
+
+      const flash = (message) => {
+        setToast(String(message))
+        if (toastTimer.current) clearTimeout(toastTimer.current)
+        toastTimer.current = setTimeout(() => setToast(''), 2400)
+      }
+      useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current) }, [])
+
+      useEffect(() => {
+        if (!modelOpen && !previewOpen && !trashOpen) return undefined
+        const onKey = (e) => {
+          if (e.key !== 'Escape') return
+          setModelOpen(false)
+          setPreviewOpen(false)
+          setTrashOpen(false)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [modelOpen, previewOpen, trashOpen])
+
+      /** Save the whole archive as a file the browser downloads. */
+      const exportBackup = async () => {
+        setBusy(true)
+        try {
+          const res = await fetch('/api/memory/export', {
+            credentials: 'same-origin', headers: { accept: 'application/json' },
+          })
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const blob = await res.blob()
+          const disposition = res.headers.get('content-disposition') || ''
+          const found = disposition.match(/filename="([^"]+)"/)
+          const name = (found && found[1]) || 'dsh-memory-backup.json'
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = name
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+          flash(`已导出 ${entries.length} 条记忆、${entities.length} 张实体卡`)
+        } catch (e) {
+          setError(e.message || String(e))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      /** Merge a backup file into this archive; duplicates are skipped. */
+      const importBackup = async (file) => {
+        if (!file) return
+        setBusy(true)
+        setError('')
+        try {
+          const text = await file.text()
+          let doc
+          try {
+            doc = JSON.parse(text)
+          } catch {
+            throw new Error('不是有效的 JSON 备份文件')
+          }
+          if (!doc || !Array.isArray(doc.entries)) throw new Error('备份里没有 entries 数组')
+          const entityCount = Array.isArray(doc.entities) ? doc.entities.length : 0
+          const go = confirm(`导入 ${doc.entries.length} 条记忆${entityCount ? `、${entityCount} 张实体卡` : ''}？\n\n按内容去重合并，不会覆盖或删除现有记忆。`)
+          if (!go) return
+          const r = await postJson('/api/memory/import', doc)
+          flash(`导入完成：新增 ${r.added} 条，跳过重复 ${r.skipped} 条${r.rejected ? `，拒绝 ${r.rejected} 条` : ''}${r.attrsClipped ? `，${r.attrsClipped} 张卡属性截断` : ''}`)
+          setPicked(new Set())
+          await load()
+        } catch (e) {
+          setError(e.message || String(e))
+        } finally {
+          setBusy(false)
+          if (importRef.current) importRef.current.value = ''
+        }
+      }
+
+      const togglePick = (id) => setPicked((prev) => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return next
+      })
+
+      const pickAllArchived = () => setPicked(new Set(archivedRows.map((e) => e.id)))
+
+      const restorePicked = async () => {
+        const ids = [...picked]
+        if (!ids.length) return
+        setBusy(true)
+        try {
+          await Promise.all(ids.map((id) => postJson('/api/memory/update', { id, archived: false })))
+          flash(`已恢复 ${ids.length} 条`)
+          setPicked(new Set())
+          await load()
+        } catch (e) {
+          setError(e.message || String(e))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const deletePicked = async () => {
+        const ids = [...picked]
+        if (!ids.length) return
+        if (!confirm(`把选中的 ${ids.length} 条已归档记忆移入回收站？\n\n可以在页头「回收站」里恢复；彻底删除只能在回收站里做。`)) return
+        setBusy(true)
+        try {
+          await Promise.all(ids.map((id) => postJson('/api/memory/remove', { id })))
+          flash(`已移入回收站 ${ids.length} 条`)
+          setPicked(new Set())
+          await load()
+        } catch (e) {
+          setError(e.message || String(e))
+        } finally {
+          setBusy(false)
+        }
+      }
 
       const act = async (fn) => {
         setBusy(true)
@@ -1495,12 +1750,16 @@ window.__ModuleLoader__.load({
         return entries
           .filter((e) => (showArchived ? true : !e.archived))
           .filter((e) => (storeFilter === 'all' ? true : e.store === storeFilter))
+          .filter((e) => (!pinnedOnly ? true : e.pinned))
           .filter((e) => (!needle ? true : e.content.toLowerCase().includes(needle) || e.dim.includes(needle)))
           .sort((a, b) => {
             if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
             return (b.score || 0) - (a.score || 0)
           })
-      }, [entries, q, storeFilter, showArchived])
+      }, [entries, q, storeFilter, showArchived, pinnedOnly])
+
+      /** The archived slice of what the current filters show — the batch bar's scope. */
+      const archivedRows = filtered.filter((e) => e.archived)
 
       const grouped = useMemo(() => {
         const out = { memory: [], work: [], self: [] }
@@ -1542,8 +1801,6 @@ window.__ModuleLoader__.load({
         return h('div', { style: { padding: 32, color: C.danger, fontSize: 13 } },
           h('div', { style: { marginBottom: 8, fontWeight: 600 } }, '读取失败'),
           h('div', { style: { color: C.dim, fontFamily: 'monospace', fontSize: 12 } }, error),
-          h('div', { style: { marginTop: 12, color: C.dim, fontSize: 12 } },
-            '如果这里是 404，说明插件的路由没挂上——检查它的 inject 列表里有没有 connection。'),
         )
       }
 
@@ -1572,17 +1829,16 @@ window.__ModuleLoader__.load({
       }
       const standingTokens = estTokens(live.filter((e) => e.pinned))
 
-      // The budget card and the last-run card are pulled out so the star chart
-      // can sit directly under the tabs as the landing view, with these two as
-      // supporting detail below it. In the list views they stay on top, where
-      // they read as the summary they are. Same JSX, two positions.
+      // The budget card and the last-run card belong to the list views, where
+      // they read as the summary they are. The chart tab keeps only the compact
+      // strip, so the canvas gets the height instead of competing with cards.
       const budgetsCard = h('div', {
         style: { marginTop: 14, padding: 12, borderRadius: 8, background: C.card, border: `1px solid ${C.line}` },
       },
         standingTokens > 0
           ? h('div', { style: { marginBottom: 10 } },
               h('div', { style: { fontSize: 11, color: C.accentText, marginBottom: 5, fontWeight: 600 } },
-                `钉住的规则 · ${live.filter((e) => e.pinned).length} 条 · 排在所有事实之前`),
+                `钉住的规则 · ${live.filter((e) => e.pinned).length} 条`),
               h(Bar, { value: standingTokens, cap: budgets.standing, color: C.accentFill }),
             )
           : null,
@@ -1596,12 +1852,43 @@ window.__ModuleLoader__.load({
             )
           }),
         ),
-        h('div', { style: { marginTop: 9, fontSize: 11, color: C.dim, lineHeight: 1.6 } },
-          '预算只是保险上限，不是目标——几百条记忆也就几千 token。超过上限的条目会从注入块里掉出去，但不会从磁盘上消失。',
-        ),
         stats.archived > 0
           ? h('div', { style: { marginTop: 4, fontSize: 11, color: C.warnText } },
-              `已归档 ${stats.archived} 条：不注入，但还在磁盘上，可随时恢复。`)
+              `已归档 ${stats.archived} 条`)
+          : null,
+      )
+
+      // The usage strip is chrome for the chart tab, not a card: label, bar and
+      // numbers on one line, so the canvas below it keeps the page's height.
+      // List views keep the full budgetsCard on top instead of showing this twice.
+      const usageStrip = h('div', {
+        style: {
+          display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center',
+          margin: '0 0 8px', padding: '5px 10px', borderRadius: 8,
+          background: C.card, border: `1px solid ${C.line}`,
+        },
+      },
+        ...STORE_ORDER.map((key) => {
+          const meta = STORE_META[key]
+          return h('div', {
+            key,
+            style: { flex: '1 1 200px', minWidth: 190, display: 'flex', alignItems: 'center', gap: 6 },
+          },
+            h('span', { style: { color: C[meta.color], fontWeight: 600, fontSize: 10.5, whiteSpace: 'nowrap' } },
+              `${meta.label} ${stats[key] || 0}`),
+            h(Bar, { value: storeTokens[key], cap: budgets[key], color: C[meta.color] }),
+            h('span', {
+              style: { color: C.dim, fontSize: 10, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+            }, `${storeTokens[key].toLocaleString()}/${budgets[key].toLocaleString()}`))
+        }),
+        standingTokens > 0
+          ? h('div', { style: { flex: '1 1 200px', minWidth: 190, display: 'flex', alignItems: 'center', gap: 6 } },
+              h('span', { style: { color: C.accentText, fontWeight: 600, fontSize: 10.5, whiteSpace: 'nowrap' } },
+                `钉住 ${live.filter((e) => e.pinned).length}`),
+              h(Bar, { value: standingTokens, cap: budgets.standing, color: C.accentFill }),
+              h('span', {
+                style: { color: C.dim, fontSize: 10, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+              }, `${standingTokens.toLocaleString()}/${budgets.standing.toLocaleString()}`))
           : null,
       )
 
@@ -1635,14 +1922,45 @@ window.__ModuleLoader__.load({
           : null,
       ) : null
 
+// The star chart is the landing view, so it fills the page instead of living in
+      // a fixed-height box. The other tabs are lists and keep their own scroll.
+      const graphTab = tab === 'graph'
+      const fieldStyle = {
+        marginTop: 4, width: '100%', boxSizing: 'border-box', background: C.bg, color: C.text,
+        border: `1px solid ${C.line}`, borderRadius: 6, padding: '6px 9px', fontSize: 12,
+      }
+      const ghostBtn = {
+        border: `1px solid ${C.line}`, background: 'transparent', color: C.dim,
+        borderRadius: 6, padding: '5px 14px', fontSize: 12, cursor: 'pointer',
+      }
+      const primaryBtn = {
+        border: 'none', background: C.accentFill, color: C.onAccent, borderRadius: 6,
+        padding: '5px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+      }
+
       return h('div', {
-        style: { padding: '18px 22px', color: C.text, fontSize: 13, overflowY: 'auto', height: '100%', boxSizing: 'border-box' },
+        style: {
+          padding: '14px 18px', color: C.text, fontSize: 13, height: '100%', boxSizing: 'border-box',
+          ...(graphTab
+            ? { display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+            : { overflowY: 'auto' }),
+        },
       },
         // ---- header ----
         h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 4, flexWrap: 'wrap' } },
           h('div', { style: { fontSize: 17, fontWeight: 700, letterSpacing: 0.2 } }, '长期记忆'),
-          h('div', { style: { fontSize: 11, color: C.dim } },
-            '三份记忆每轮都随请求整块发出 · 不是检索结果'),
+          h('button', {
+            type: 'button',
+            onClick: () => void openModel(),
+            title: '整理用哪个模型',
+            style: {
+              border: `1px solid ${C.line}`, background: 'transparent', color: C.dim,
+              borderRadius: 6, padding: '2px 8px', fontSize: 10.5, cursor: 'pointer',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            },
+          }, status && status.consolidator && status.consolidator.provider
+            ? `整理模型 ${status.consolidator.provider}/${status.consolidator.model}`
+            : '整理模型 跟随会话'),
           failRows.length > 0
             ? h('span', {
                 title: failRows.map(([id, v]) => `${id}: ${v.count} 次 · ${v.reason || ''}`).join('\n'),
@@ -1653,6 +1971,46 @@ window.__ModuleLoader__.load({
               }, `整理失败 ${failRows.length} 个会话`)
             : null,
           h('div', { style: { flex: 1 } }),
+          h('button', {
+            type: 'button', onClick: () => void openPreview(),
+            title: '查看这一轮真正注入的记忆块、预算占用、截断与自检',
+            style: {
+              border: `1px solid ${C.line}`, background: 'transparent', color: C.dim,
+              borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
+            },
+          }, '注入预览'),
+          h('button', {
+            type: 'button', onClick: () => void openTrash(),
+            title: '已删除但还能找回的记忆和实体卡',
+            style: {
+              border: `1px solid ${(data && data.trash && data.trash.total) ? C.accentBorder : C.line}`,
+              background: 'transparent', color: C.dim,
+              borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
+            },
+          }, `回收站${(data && data.trash && data.trash.total) ? ` ${data.trash.total}` : ''}`),
+          h('button', {
+            type: 'button', onClick: () => importRef.current && importRef.current.click(), disabled: busy,
+            title: '从备份文件合并记忆（重复内容会跳过）',
+            style: {
+              border: `1px solid ${C.line}`, background: 'transparent', color: C.dim,
+              borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
+            },
+          }, '导入'),
+          h('button', {
+            type: 'button', onClick: () => void exportBackup(), disabled: busy,
+            title: '把全部记忆和实体卡导出为 JSON',
+            style: {
+              border: `1px solid ${C.line}`, background: 'transparent', color: C.dim,
+              borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
+            },
+          }, '导出'),
+          h('input', {
+            ref: importRef,
+            type: 'file',
+            accept: 'application/json,.json',
+            style: { display: 'none' },
+            onChange: (e) => void importBackup(e.target.files && e.target.files[0]),
+          }),
           h('button', {
             type: 'button', onClick: () => void scan(), disabled: busy,
             title: '扫描所有会话日志，把还没整理过的排进队列',
@@ -1695,15 +2053,12 @@ window.__ModuleLoader__.load({
               h('div', { key: id, style: { fontFamily: 'monospace', fontSize: 10.5 } },
                 `${id} · ${v.count} 次 · ${String(v.reason || '').slice(0, 160)}`)),
             failRows.length > 5 ? h('div', null, `…还有 ${failRows.length - 5} 个`) : null,
-            h('div', { style: { marginTop: 4, color: C.dim } },
-              '失败不会推进进度，下次补扫会重试同一段。原因写在 failures.json 里。'),
           )
           : null,
 
         pendingCount > 0
           ? h('div', { style: { marginTop: 10, fontSize: 11.5, color: C.dim, lineHeight: 1.65 } },
-              h('span', { style: { color: C.warnText, fontWeight: 600 } }, `${pendingCount} 个会话还没整理`),
-              ' · 后台每两分钟自动扫一次；想立刻处理就点「补扫历史」。')
+              h('span', { style: { color: C.warnText, fontWeight: 600 } }, `${pendingCount} 个会话还没整理`))
           : null,
 
         error ? h('div', {
@@ -1723,7 +2078,7 @@ window.__ModuleLoader__.load({
           h('textarea', {
             value: newText,
             onChange: (e) => setNewText(e.target.value),
-            placeholder: '一条要长期记住的事实。写成独立的一句话，比如「用户的笔记本是 Ubuntu 26.04，主机名 lan105」。',
+            placeholder: '例如：用户的笔记本是 Ubuntu 26.04，主机名 host-a',
             rows: 3,
             style: {
               width: '100%', boxSizing: 'border-box', resize: 'vertical',
@@ -1772,7 +2127,7 @@ window.__ModuleLoader__.load({
         tab !== 'graph' ? lastRunCard : null,
 
         // ---- tabs + filters ----
-        h('div', { style: { display: 'flex', gap: 8, margin: '14px 0 10px', alignItems: 'center', flexWrap: 'wrap' } },
+        h('div', { style: { display: 'flex', gap: 8, margin: '10px 0 8px', alignItems: 'center', flexWrap: 'wrap' } },
           ...[['graph', '星图'], ['entries', `记忆 · ${entries.length}`], ['entities', `实体卡 · ${entities.length}`]].map(([v, label]) =>
             h('button', {
               key: v,
@@ -1803,7 +2158,7 @@ window.__ModuleLoader__.load({
               },
                 h('input', {
                   type: 'checkbox', checked: showArchived,
-                  onChange: (e) => setShowArchived(e.target.checked),
+                  onChange: (e) => { setShowArchived(e.target.checked); setPicked(new Set()) },
                 }),
                 '含已归档',
               )
@@ -1824,18 +2179,59 @@ window.__ModuleLoader__.load({
                     borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
                   },
                 }, label)),
+              h('button', {
+                type: 'button',
+                onClick: () => setPinnedOnly((v) => !v),
+                style: {
+                  border: `1px solid ${pinnedOnly ? C.accent : C.line}`,
+                  background: pinnedOnly ? C.accentTint : 'transparent',
+                  color: pinnedOnly ? C.accentText : C.dim,
+                  borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer',
+                },
+              }, '★ 只看置顶'),
+            )
+          : null,
+
+        /* --------------------- archived batch operations --------------------- */
+        tab === 'entries' && showArchived && archivedRows.length > 0
+          ? h('div', {
+              style: {
+                display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+                marginBottom: 10, padding: '6px 10px', borderRadius: 8,
+                background: C.card, border: `1px solid ${C.line}`, fontSize: 11.5,
+              },
+            },
+              h('span', { style: { color: C.dim } },
+                `已归档 ${archivedRows.length} 条 · 选中 ${picked.size}`),
+              h('div', { style: { flex: 1 } }),
+              h('button', {
+                type: 'button', onClick: pickAllArchived, disabled: busy,
+                style: { border: `1px solid ${C.line}`, background: 'transparent', color: C.dim, borderRadius: 6, padding: '2px 9px', fontSize: 11, cursor: 'pointer' },
+              }, '全选归档'),
+              h('button', {
+                type: 'button', onClick: () => setPicked(new Set()), disabled: busy || picked.size === 0,
+                style: { border: `1px solid ${C.line}`, background: 'transparent', color: C.dim, borderRadius: 6, padding: '2px 9px', fontSize: 11, cursor: picked.size ? 'pointer' : 'default' },
+              }, '清空'),
+              h('button', {
+                type: 'button', onClick: () => void restorePicked(), disabled: busy || picked.size === 0,
+                style: { border: `1px solid ${C.line}`, background: 'transparent', color: picked.size ? C.text : C.dim, borderRadius: 6, padding: '2px 9px', fontSize: 11, cursor: picked.size ? 'pointer' : 'default' },
+              }, '恢复选中'),
+              h('button', {
+                type: 'button', onClick: () => void deletePicked(), disabled: busy || picked.size === 0,
+                style: { border: `1px solid ${C.dangerBorder || C.line}`, background: C.dangerTint, color: C.danger, borderRadius: 6, padding: '2px 9px', fontSize: 11, cursor: picked.size ? 'pointer' : 'default' },
+              }, '删除选中'),
             )
           : null,
 
         /* ------------------------------ star chart --------------------------- */
         tab === 'graph'
-          ? h('div', null,
-              h(GraphView, {
-                entries, entities, q,
-                onPin, onArchive, onEdit, onRemove, onRemoveEntity,
-              }),
-              budgetsCard,
-              lastRunCard,
+          ? h('div', { style: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } },
+              usageStrip,
+              h('div', { style: { flex: 1, minHeight: 0, display: 'flex' } },
+                h(GraphView, {
+                  entries, entities, q,
+                  onPin, onArchive, onEdit, onRemove, onRemoveEntity,
+                })),
             )
           : null,
 
@@ -1849,8 +2245,6 @@ window.__ModuleLoader__.load({
                   },
                 },
                 h('div', { style: { fontSize: 13, marginBottom: 6, color: C.text } }, '还没有实体卡。'),
-                h('div', null, '实体卡记的是「东西」：人、地点、项目、任务、技术、结论，以及失败过的做法。'),
-                h('div', null, '整理器在读对话时会顺带把它们分出来，同名的会并成一张，属性越攒越全。'),
               )
               : h('div', {
                   style: { display: 'flex', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' },
@@ -1882,9 +2276,7 @@ window.__ModuleLoader__.load({
             q || storeFilter !== 'all'
               ? h('div', null, '没有匹配的记忆。')
               : h('div', null,
-                  h('div', { style: { fontSize: 13, marginBottom: 6, color: C.text } }, '还是一张白纸。'),
-                  h('div', null, '聊点实际的——你的机器、你的偏好、你不希望它做的事。'),
-                  h('div', null, '一轮对话结束后，后台整理会把值得记的写进来；也可以点右上角「＋ 新增」直接写一条。'),
+                  h('div', { style: { fontSize: 13, marginBottom: 6, color: C.text } }, '还没有记忆。'),
                 ),
           )
           : null,
@@ -1908,41 +2300,336 @@ window.__ModuleLoader__.load({
                     rows.length === 0
                       ? h('div', { style: { fontSize: 12, color: C.dim, padding: '12px 0' } },
                           key === 'work'
-                            ? '（还没有工作记录——它还没写下做过什么、判过什么）'
+                            ? '（还没有工作记录）'
                             : key === 'self'
-                              ? '（这个 store 还是空的——它还没写下关于自己的话）'
-                              : '（这个 store 还是空的）')
+                              ? '（还是空的）'
+                              : '（还是空的）')
                       : rows.map((e) => h(Entry, {
                           key: e.id, entry: e, onPin, onArchive, onEdit, onRemove,
+                          selectable: showArchived,
+                          selected: picked.has(e.id),
+                          onTogglePick: togglePick,
                         })),
                   )
                 }),
             )
           : null,
 
-        // ---- footer note ----
-        h('div', {
-          style: {
-            marginTop: 22, paddingTop: 12, borderTop: `1px solid ${C.line}`,
-            fontSize: 11, color: C.dim, lineHeight: 1.75,
-          },
-        },
-          h('div', { style: { marginBottom: 4 } },
-            h('b', { style: { color: C.text } }, '星图'), '：每条记忆是一颗星，按三本 store 聚成青/琥珀/紫三团星云；',
-            '实体卡是菱形亮节点。一条记忆提到了某个实体，它们之间就连成流线——事实围着它所说的事物转。',
-            '钉住的规则戴金环，归档的星暗淡。拖动旋转、滚轮缩放、点星点查看详情并就地编辑。'),
-          h('div', null,
-            h('b', { style: { color: C.text } }, '怎么进来的'), '：一轮对话结束后，后台整理器直接读会话日志文件，',
-            '把值得记的写成 add / update / merge——它没有删除能力。这个动作不依赖会话开着，',
-            '所以关掉窗口、重启进程之后照样会补上；「补扫历史」就是立刻做一次。'),
-          h('div', { style: { marginTop: 4 } },
-            h('b', { style: { color: C.text } }, '查回'), ' 是它真的去查了这条；',
-            h('b', { style: { color: C.text } }, '随行'), ' 是这条被塞进了某次请求。只有「查回」参与排序——',
-            '把「被展示」算成「被使用」会让注入集合变成自我投票，早期赢家永远赢。'),
-          h('div', { style: { marginTop: 4 } },
-            h('b', { style: { color: C.text } }, '纠正'), ' 维度只追加不改写：要纠正就写一条新的，旧的继续说着它原本说的话。',
-            h('b', { style: { color: C.text, marginLeft: 6 } }, '钉住'), ' 的条目会单独排成【Standing instructions】放在所有事实之前。'),
-        ),
+        /* -------------------------- consolidator model ------------------------ */
+        modelOpen
+          ? h('div', {
+              style: {
+                position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(3,7,16,0.55)',
+                display: 'grid', placeItems: 'center', padding: 20,
+              },
+              onClick: (e) => { if (e.target === e.currentTarget) setModelOpen(false) },
+            },
+              h('div', {
+                style: {
+                  width: 420, maxWidth: '100%', background: C.card, color: C.text,
+                  border: `1px solid ${C.line}`, borderRadius: 12, padding: 16,
+                  boxShadow: '0 18px 50px rgba(0,0,0,0.35)',
+                },
+              },
+                h('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 12 } }, '整理模型'),
+                modelList === null
+                  ? h('div', { style: { fontSize: 12, color: C.dim, padding: '8px 0' } }, '读取中…')
+                  : modelList.length === 0
+                    ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+                        h('label', { style: { display: 'flex', flexDirection: 'column', fontSize: 11, color: C.dim } }, '服务商',
+                          h('input', {
+                            value: modelChoice.provider,
+                            placeholder: 'provider',
+                            onChange: (e) => setModelChoice((v) => ({ ...v, provider: e.target.value })),
+                            style: fieldStyle,
+                          })),
+                        h('label', { style: { display: 'flex', flexDirection: 'column', fontSize: 11, color: C.dim } }, '模型',
+                          h('input', {
+                            value: modelChoice.model,
+                            placeholder: 'model',
+                            onChange: (e) => setModelChoice((v) => ({ ...v, model: e.target.value })),
+                            style: fieldStyle,
+                          })))
+                    : (() => {
+                        const row = modelList.find((p) => p.id === modelChoice.provider)
+                        const models = row && Array.isArray(row.models) ? row.models : []
+                        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+                          h('label', { style: { display: 'flex', flexDirection: 'column', fontSize: 11, color: C.dim } }, '服务商',
+                            h('select', {
+                              value: modelChoice.provider,
+                              onChange: (e) => {
+                                const next = e.target.value
+                                const hit = modelList.find((p) => p.id === next)
+                                setModelChoice({
+                                  provider: next,
+                                  model: next ? ((hit && hit.models && hit.models[0] && hit.models[0].id) || '') : '',
+                                })
+                              },
+                              style: fieldStyle,
+                            },
+                              h('option', { value: '' }, '跟随会话'),
+                              ...modelList.map((p) => h('option', { key: p.id, value: p.id },
+                                p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id)))),
+                          h('label', { style: { display: 'flex', flexDirection: 'column', fontSize: 11, color: C.dim } }, '模型',
+                            modelChoice.provider === ''
+                              ? h('input', {
+                                  value: '', placeholder: '跟随会话', disabled: true,
+                                  style: { ...fieldStyle, opacity: 0.6 },
+                                })
+                              : models.length > 0
+                              ? h('select', {
+                                  value: modelChoice.model,
+                                  onChange: (e) => setModelChoice((v) => ({ ...v, model: e.target.value })),
+                                  style: fieldStyle,
+                                },
+                                  h('option', { value: '' }, '选择模型'),
+                                  ...models.map((m) => h('option', { key: m.id, value: m.id },
+                                    m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id)))
+                              : h('input', {
+                                  value: modelChoice.model,
+                                  placeholder: 'model',
+                                  onChange: (e) => setModelChoice((v) => ({ ...v, model: e.target.value })),
+                                  style: fieldStyle,
+                                })))
+                      })(),
+                modelErr ? h('div', { style: { marginTop: 10, fontSize: 11, color: C.danger } }, modelErr) : null,
+                h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
+                  h('button', { type: 'button', onClick: () => setModelOpen(false), style: ghostBtn }, '取消'),
+                  h('button', {
+                    type: 'button', onClick: () => void saveModel(), disabled: modelBusy,
+                    style: modelBusy ? { ...primaryBtn, opacity: 0.6, cursor: 'default' } : primaryBtn,
+                  }, modelBusy ? '保存中…' : '保存')),
+              ),
+            )
+          : null,
+
+        /* ----------------------------- injected block ------------------------- */
+        previewOpen
+          ? h('div', {
+              style: {
+                position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(3,7,16,0.55)',
+                display: 'grid', placeItems: 'center', padding: 20,
+              },
+              onClick: (e) => { if (e.target === e.currentTarget) setPreviewOpen(false) },
+            },
+              h('div', {
+                style: {
+                  width: 820, maxWidth: '100%', maxHeight: '88vh', display: 'flex', flexDirection: 'column',
+                  background: C.card, color: C.text, border: `1px solid ${C.line}`, borderRadius: 12,
+                  padding: 16, boxShadow: '0 18px 50px rgba(0,0,0,0.35)',
+                },
+              },
+                h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' } },
+                  h('div', { style: { fontSize: 13, fontWeight: 700 } }, '注入预览'),
+                  preview
+                    ? h('span', { style: { fontSize: 11, color: C.dim, fontVariantNumeric: 'tabular-nums' } },
+                        `≈ ${preview.tokens.toLocaleString()} tokens · ${preview.chars.toLocaleString()} 字符`
+                        + ` · 注入 ${preview.totals.included}/${preview.totals.active} 条`
+                        + (preview.totals.cut ? ` · 截断 ${preview.totals.cut} 条` : ''))
+                    : null,
+                  h('div', { style: { flex: 1 } }),
+                  h('button', {
+                    type: 'button', onClick: () => void copyPreview(), disabled: !preview,
+                    style: {
+                      border: `1px solid ${C.line}`, background: 'transparent', color: preview ? C.text : C.dim,
+                      borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: preview ? 'pointer' : 'default',
+                    },
+                  }, '复制'),
+                  h('button', { type: 'button', onClick: () => setPreviewOpen(false), style: ghostBtn }, '关闭'),
+                ),
+                previewBusy && !preview
+                  ? h('div', { style: { fontSize: 12, color: C.dim, padding: '14px 0' } }, '读取中…')
+                  : previewErr
+                    ? h('div', { style: { marginTop: 10, fontSize: 12, color: C.danger } }, previewErr)
+                    : preview
+                      ? h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: 0, marginTop: 10 } },
+                          h('div', {
+                            style: { display: 'flex', flexDirection: 'column', gap: 3, marginBottom: 8 },
+                          },
+                            ...preview.stores.map((st) => h('div', {
+                              key: st.key,
+                              style: { display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 11.5, flexWrap: 'wrap' },
+                            },
+                              h('span', { style: { color: C.text, fontWeight: 600, minWidth: 76 } }, st.label),
+                              h('span', { style: { color: C.dim, fontVariantNumeric: 'tabular-nums' } },
+                                `${st.used.toLocaleString()} / ${st.budget.toLocaleString()} tokens`),
+                              h('span', { style: { color: C.dim } }, `${st.included}/${st.total} 条`),
+                              st.total > st.included
+                                ? h('span', { style: { color: C.warnText, fontWeight: 600 } }, `截断 ${st.total - st.included}`)
+                                : null,
+                            )),
+                          ),
+                          h('div', {
+                            style: {
+                              fontSize: 11.5, color: C.dim, padding: '6px 0',
+                              borderTop: `1px solid ${C.line}`, lineHeight: 1.7,
+                            },
+                          },
+                            h('span', null,
+                              `自检：重复 ${preview.checks.duplicateCount}`
+                              + ` · 过短 ${preview.checks.shortCount}`
+                              + ` · 超预算 ${preview.checks.overBudget.length}`
+                              + ` · 整理失败 ${preview.checks.failureCount}`),
+                            ...preview.checks.duplicates.slice(0, 3).map((g, i) => h('div', {
+                              key: `d${i}`, style: { color: C.warnText, fontSize: 11 },
+                            }, `重复 [${g.store}] ${g.ids.map((id) => `#${id}`).join(' / ')} · ${g.content}`)),
+                            ...preview.checks.overBudget.map((st) => h('div', {
+                              key: `o${st.key}`, style: { color: C.warnText, fontSize: 11 },
+                            }, `超预算：${st.label} ${st.used} / ${st.budget}`)),
+                            ...preview.checks.failures.slice(0, 3).map((f) => h('div', {
+                              key: `f${f.sessionId}`, style: { color: C.warnText, fontSize: 11 },
+                            }, `整理失败 ${f.sessionId} · ${f.count} 次 · ${f.reason}`)),
+                          ),
+                          h('pre', {
+                            style: {
+                              flex: 1, minHeight: 120, overflow: 'auto', margin: 0, padding: 10,
+                              background: C.bg, color: C.text, border: `1px solid ${C.line}`,
+                              borderRadius: 8, fontSize: 11, lineHeight: 1.55,
+                              whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                            },
+                          }, preview.text),
+                        )
+                      : null,
+              ),
+            )
+          : null,
+
+        /* ------------------------------- recycle bin -------------------------- */
+        trashOpen
+          ? h('div', {
+              style: {
+                position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(3,7,16,0.55)',
+                display: 'grid', placeItems: 'center', padding: 20,
+              },
+              onClick: (e) => { if (e.target === e.currentTarget) setTrashOpen(false) },
+            },
+              h('div', {
+                style: {
+                  width: 720, maxWidth: '100%', maxHeight: '88vh', display: 'flex', flexDirection: 'column',
+                  background: C.card, color: C.text, border: `1px solid ${C.line}`, borderRadius: 12,
+                  padding: 16, boxShadow: '0 18px 50px rgba(0,0,0,0.35)',
+                },
+              },
+                h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' } },
+                  h('div', { style: { fontSize: 13, fontWeight: 700 } }, '回收站'),
+                  trash ? h('span', { style: { fontSize: 11, color: C.dim } }, `${trash.total} 条`) : null,
+                  h('div', { style: { flex: 1 } }),
+                  trash && trash.total > 0
+                    ? h('button', {
+                        type: 'button', disabled: trashBusy,
+                        onClick: () => {
+                          if (confirm(`清空回收站里的 ${trash.total} 条？\n\n彻底删除，不能撤销。`)) {
+                            void trashAct('empty')
+                          }
+                        },
+                        style: {
+                          border: `1px solid ${C.dangerBorder || C.line}`, background: C.dangerTint,
+                          color: C.danger, borderRadius: 6, padding: '3px 10px', fontSize: 11,
+                          cursor: trashBusy ? 'default' : 'pointer',
+                        },
+                      }, '清空回收站')
+                    : null,
+                  h('button', { type: 'button', onClick: () => setTrashOpen(false), style: ghostBtn }, '关闭'),
+                ),
+                trashErr ? h('div', { style: { marginTop: 10, fontSize: 12, color: C.danger } }, trashErr) : null,
+                trashBusy && !trash
+                  ? h('div', { style: { fontSize: 12, color: C.dim, padding: '14px 0' } }, '读取中…')
+                  : trash
+                    ? h('div', { style: { marginTop: 10, overflowY: 'auto', minHeight: 0 } },
+                        trash.total === 0
+                          ? h('div', { style: { fontSize: 12, color: C.dim, padding: '24px 0', textAlign: 'center' } }, '回收站是空的。')
+                          : null,
+                        ...(trash.entries.length > 0
+                          ? [h('div', { key: 'eh', style: { fontSize: 11, color: C.dim, fontWeight: 600, margin: '4px 0 6px' } },
+                              `记忆 · ${trash.entries.length}`),
+                            ...trash.entries.map((r) => {
+                              const meta = STORE_META[r.entry.store] || STORE_META.memory
+                              return h('div', {
+                                key: `e${r.trashId}`,
+                                style: {
+                                  border: `1px solid ${C.line}`, borderRadius: 8, padding: '8px 10px',
+                                  marginBottom: 7, background: C.bg,
+                                },
+                              },
+                                h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 7, flexWrap: 'wrap' } },
+                                  h(Chip, { label: r.entry.dim, color: dimColor(r.entry.dim) }),
+                                  h('span', { style: { fontSize: 10.5, color: C.dim } },
+                                    `#${r.entry.id} · ${meta.label} · 移入于 ${ago(r.deletedAt)}`),
+                                  h('div', { style: { flex: 1 } }),
+                                  h(IconButton, {
+                                    title: '放回原来的位置',
+                                    disabled: trashBusy,
+                                    onClick: () => void trashAct('restore', 'entry', r.trashId),
+                                  }, '恢复'),
+                                  h(IconButton, {
+                                    title: '彻底删除，不能撤销',
+                                    danger: true,
+                                    disabled: trashBusy,
+                                    onClick: () => {
+                                      if (confirm(`彻底删除这条？\n\n${r.entry.content}\n\n这一步不能撤销。`)) {
+                                        void trashAct('purge', 'entry', r.trashId)
+                                      }
+                                    },
+                                  }, '彻底删除'),
+                                ),
+                                h('div', {
+                                  style: {
+                                    fontSize: 12.5, lineHeight: 1.55, marginTop: 4,
+                                    color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                                  },
+                                }, r.entry.content),
+                              )
+                            })]
+                          : []),
+                        ...(trash.entities.length > 0
+                          ? [h('div', { key: 'xh', style: { fontSize: 11, color: C.dim, fontWeight: 600, margin: '10px 0 6px' } },
+                              `实体卡 · ${trash.entities.length}`),
+                            ...trash.entities.map((r) => h('div', {
+                              key: `x${r.trashId}`,
+                              style: {
+                                border: `1px solid ${C.line}`, borderRadius: 8, padding: '8px 10px',
+                                marginBottom: 7, background: C.bg,
+                              },
+                            },
+                              h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+                                h('span', { style: { fontSize: 12.5, fontWeight: 600 } }, r.entity.name),
+                                h(Chip, { label: r.entity.type, color: entityColor(r.entity.type) }),
+                                h('span', { style: { fontSize: 10.5, color: C.dim } }, `移入于 ${ago(r.deletedAt)}`),
+                                h('div', { style: { flex: 1 } }),
+                                h(IconButton, {
+                                  title: '放回原来的位置',
+                                  disabled: trashBusy,
+                                  onClick: () => void trashAct('restore', 'entity', r.trashId),
+                                }, '恢复'),
+                                h(IconButton, {
+                                  title: '彻底删除，不能撤销',
+                                  danger: true,
+                                  disabled: trashBusy,
+                                  onClick: () => {
+                                    if (confirm(`彻底删除实体卡「${r.entity.name}」？\n\n这一步不能撤销。`)) {
+                                      void trashAct('purge', 'entity', r.trashId)
+                                    }
+                                  },
+                                }, '彻底删除'),
+                              ),
+                            ))]
+                          : []),
+                      )
+                    : null,
+              ),
+            )
+          : null,
+
+        toast
+          ? h('div', {
+              style: {
+                position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)',
+                zIndex: 90, background: C.text, color: C.bg, padding: '7px 14px',
+                borderRadius: 999, fontSize: 12, boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
+              },
+            }, toast)
+          : null,
       )
     }
 

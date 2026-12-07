@@ -332,6 +332,12 @@ export function simulate(graph, changes, options = {}) {
     + `${breaks.length ? `，${breaks.length} 条硬关系会断开` : ''}`
 
   const orderedNew = newlyAffected.sort((a, b) => (a.depth - b.depth) || a.name.localeCompare(b.name))
+  // Resource touch-set (butler design §9.5): the logical node ids a real
+  // executor would lock. writes = the entities the change directly modifies;
+  // reads = the downstream casualties a verifier must re-check. Two tasks whose
+  // writes intersect must serialize; read-only diagnosis can run in parallel.
+  const writes = [...new Set(applied.flatMap(a => a.touched || []))]
+  const reads = [...new Set(orderedNew.map(n => n.id))]
   return {
     ok: true,
     summary,
@@ -346,6 +352,7 @@ export function simulate(graph, changes, options = {}) {
     // so the agent gets a ready-made checklist instead of improvising one.
     steps: applied.map(a => ({ op: a.op, note: a.note, touched: a.touched || [], ...guidanceFor(a) })),
     handlingOrder: handlingOrder(orderedNew),
+    touches: { writes, reads },
     edgesBefore: before.edges.length,
     edgesAfter: after.edges.length,
     nodesBefore: before.nodes.length,

@@ -211,7 +211,7 @@ window.__ModuleLoader__.load({
         // gate audit findings keyed by node id: a red/yellow ring marks a node
         // the deterministic gate flagged (cert expiring, dangling ref, …)
         this.auditMarks = null
-        // overview granularity: when on, the page feeds a host-aggregated
+        // overview granularity: when on, the page feeds a hostAggregated
         // projection and type filtering is bypassed (every node is a host)
         this.overviewMode = false
         this.autoRotate = true
@@ -1436,15 +1436,15 @@ window.__ModuleLoader__.load({
                   onChange: ev => patchEntity(i, 'type', ev.target.value),
                 }, DECL_TYPES.map(t => h('option', { key: t, value: t }, tmeta(t).label)))),
                 cell('id', h('input', {
-                  className: 'dshg-in', value: e.id || '', placeholder: 'relay:hk', spellCheck: false,
+                  className: 'dshg-in', value: e.id || '', placeholder: 'relay:relayB', spellCheck: false,
                   onChange: ev => patchEntity(i, 'id', ev.target.value),
                 })),
                 cell('名字', h('input', {
-                  className: 'dshg-in', value: e.name || '', placeholder: 'hk 中转站', spellCheck: false,
+                  className: 'dshg-in', value: e.name || '', placeholder: 'relayB 中转站', spellCheck: false,
                   onChange: ev => patchEntity(i, 'name', ev.target.value),
                 })),
                 cell('所属机器 id', h('input', {
-                  className: 'dshg-in', value: e.host || '', placeholder: 'host:lan105', spellCheck: false,
+                  className: 'dshg-in', value: e.host || '', placeholder: 'host:laptopA', spellCheck: false,
                   onChange: ev => patchEntity(i, 'host', ev.target.value),
                 })),
                 cell('备注', h('input', {
@@ -1942,6 +1942,192 @@ window.__ModuleLoader__.load({
 
     /* --------------------------------- page -------------------------------- */
 
+    const EVENT_META = {
+      cert_expiring: { label: '证书临期', color: '#f87171' },
+      dangling_ref: { label: '悬空引用', color: '#fbbf24' },
+      port_conflict: { label: '端口冲突', color: '#94a3b8' },
+      hard_link_broken: { label: '硬关系断裂', color: '#fbbf24' },
+      config_drift: { label: '配置漂移', color: '#94a3b8' },
+      graph_stale: { label: '图谱偏旧', color: '#94a3b8' },
+      scan_failed: { label: '扫描失败', color: '#f87171' },
+      entity_added: { label: '新增实体', color: '#4ade80' },
+      entity_removed: { label: '实体消失', color: '#fbbf24' },
+      entity_changed: { label: '属性变更', color: '#7dd3fc' },
+      relation_added: { label: '新增关系', color: '#4ade80' },
+      relation_removed: { label: '关系断开', color: '#fbbf24' },
+    }
+    const SEV_META = {
+      critical: { label: '严重', color: '#f87171' },
+      warning: { label: '警告', color: '#fbbf24' },
+      info: { label: '记录', color: '#94a3b8' },
+    }
+
+    /**
+     * The event feed (butler design §9.1, phase 3: "the panel can show events").
+     * Observe mode: these are structured candidates an orchestrator could turn
+     * into Tickets — the plugin itself never executes anything. Every row reads
+     * off the same durable feed the `events` tool and `/api/depgraph/events`
+     * serve; nothing here is a second source of truth.
+     */
+    function ButlerPanel({ onClose }) {
+      const [data, setData] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [err, setErr] = useState('')
+      const [expanded, setExpanded] = useState(null)
+      const load = useCallback(() => {
+        let alive = true
+        setLoading(true)
+        getJson('/api/depgraph/butler')
+          .then(b => { if (alive) { setData(b); setErr('') } })
+          .catch(e => { if (alive) setErr(e.message || String(e)) })
+          .finally(() => { if (alive) setLoading(false) })
+        return () => { alive = false }
+      }, [])
+      useEffect(() => load(), [load])
+      const tickets = data?.tickets || []
+      const panelUrl = data?.panelUrl || 'http://127.0.0.1:3082/'
+      const kv = (k, v, tone) => h(React.Fragment, { key: k },
+        h('div', { className: 'k' }, k),
+        h('div', { className: 'v', style: tone ? { color: tone } : null }, v))
+      return h('div', { className: 'dshg-modal', onClick: onClose },
+        h('div', { className: 'dshg-sheet', onClick: e => e.stopPropagation() },
+          h('div', { className: 'dshg-sheetHead' },
+            h(Icon, { name: 'spark', size: 15, color: '#a78bfa' }),
+            h('h3', null, '管家'),
+            h('span', { className: 'sub' }, 'Super-agent 主动 bot：图谱事件自动成工单、worker 独立诊断；这里看它的工单与报告'),
+            h('button', { className: 'x', onClick: onClose, title: '关闭' }, h(Icon, { name: 'close', size: 15 })),
+          ),
+          h('div', { className: 'dshg-sheetBody' },
+            h('div', { className: 'dshg-sec' },
+              h('h5', null, '概览'),
+              h('div', { className: 'dshg-kv' },
+                kv('工单总数', String(data?.counts?.tickets || 0)),
+                kv('待处理', String(data?.counts?.open || 0), data?.counts?.open ? '#fbbf24' : null),
+                kv('状态', data?.available ? '已连接' : (data?.reason === 'butler-locked' ? '暂被占用' : '未安装'), data?.available ? '#4ade80' : '#6d7f9c'),
+              ),
+              h('div', { style: { marginTop: 8, display: 'flex', gap: 8 } },
+                h('button', { className: 'dshg-btn', onClick: () => window.open(panelUrl, '_blank') }, h(Icon, { name: 'flow', size: 14 }), '跟管家对话'),
+                h('button', { className: 'dshg-btn', onClick: load }, h(Icon, { name: 'refresh', size: 14 }), '刷新'),
+              ),
+              h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c', marginTop: 6 } },
+                '对话在 Super-agent 面板的主 Session；工单/报告由此只读同步。删除类动作必须人工确认。'),
+            ),
+            h('div', { className: 'dshg-sec' },
+              h('h5', null, '工单'),
+              loading ? h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c' } }, '读取管家工单…')
+                : err ? h('div', { className: 'dshg-noteLine', style: { color: '#f87171' } }, `读取失败：${err}`)
+                : !data?.available ? h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c' } }, '管家未运行或数据库不可读')
+                : !tickets.length ? h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c' } }, '还没有工单：图谱出事件会自动接单')
+                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  tickets.map(t => {
+                    const open = expanded === t.id
+                    const tone = t.state === 'open' ? '#fbbf24' : '#4ade80'
+                    return h('div', { key: t.id, className: 'dshg-note', style: { cursor: 'pointer' }, onClick: () => setExpanded(open ? null : t.id) },
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                        h('span', { style: { color: tone, fontSize: 12 } }, '●'),
+                        h('span', { style: { flex: 1, fontSize: 13 } }, t.title),
+                        h('span', { style: { color: '#6d7f9c', fontSize: 11 } }, `${t.state}/${t.stage}`),
+                      ),
+                      open && t.summary ? h('div', { style: { marginTop: 6, whiteSpace: 'pre-wrap', fontSize: 12, color: '#9fb3d1' } }, t.summary) : null,
+                    )
+                  }),
+                ),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function EventsPanel({ onClose }) {
+      const [data, setData] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [err, setErr] = useState('')
+      const [sev, setSev] = useState('')
+      const [expanded, setExpanded] = useState(null)
+
+      const load = useCallback(() => {
+        let alive = true
+        setLoading(true)
+        getJson('/api/depgraph/events?limit=200')
+          .then(b => { if (alive) { setData(b); setErr('') } })
+          .catch(e => { if (alive) setErr(e.message || String(e)) })
+          .finally(() => { if (alive) setLoading(false) })
+        return () => { alive = false }
+      }, [])
+      useEffect(() => load(), [load])
+
+      const events = data?.events || []
+      const counts = data?.counts || {}
+      const shown = sev ? events.filter(e => e.severity === sev) : events
+      const kv = (k, v, tone) => h(React.Fragment, { key: k },
+        h('div', { className: 'k' }, k),
+        h('div', { className: 'v', style: tone ? { color: tone } : null }, v))
+
+      return h('div', { className: 'dshg-modal', onClick: onClose },
+        h('div', { className: 'dshg-sheet', onClick: e => e.stopPropagation() },
+          h('div', { className: 'dshg-sheetHead' },
+            h(Icon, { name: 'alert', size: 15, color: '#7dd3fc' }),
+            h('h3', null, '事件源'),
+            h('span', { className: 'sub' }, 'observe 模式：扫描证明的变化 → 结构化候选事件（供上层编排转工单），不自动执行'),
+            h('button', { className: 'x', onClick: onClose, title: '关闭' }, h(Icon, { name: 'close', size: 15 })),
+          ),
+          h('div', { className: 'dshg-sheetBody' },
+            h('div', { className: 'dshg-sec' },
+              h('h5', null, '概览'),
+              h('div', { className: 'dshg-kv' },
+                kv('图谱 revision', data?.revision || '—', '#7dd3fc'),
+                kv('事件总数', String(counts.total || 0)),
+                kv('严重', String(counts.critical || 0), counts.critical ? '#f87171' : null),
+                kv('警告', String(counts.warning || 0), counts.warning ? '#fbbf24' : null),
+                kv('记录', String(counts.info || 0)),
+              ),
+              h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c', marginTop: 6 } },
+                '每次扫描后从 diff + 确定性审计派生，按 event_id 幂等去重；同一条件重复扫描不会产生重复事件。'),
+            ),
+            h('div', { className: 'dshg-sec' },
+              h('div', { className: 'dshg-tabs' },
+                [['', '全部'], ['critical', '严重'], ['warning', '警告'], ['info', '记录']].map(([v, label]) =>
+                  h('button', { key: v || 'all', className: `dshg-tab${sev === v ? ' on' : ''}`, onClick: () => setSev(v) }, label)),
+              ),
+              loading ? h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c' } }, '读取事件流…')
+                : err ? h('div', { className: 'dshg-noteLine', style: { color: '#f87171' } }, `读取失败：${err}`)
+                : !shown.length ? h('div', { className: 'dshg-noteLine', style: { color: '#6d7f9c' } }, sev ? '该严重度下没有事件' : '还没有事件：扫描一次，变化会自动成为候选事件')
+                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  shown.map(e => {
+                    const tm = EVENT_META[e.event_type] || { label: e.event_type, color: '#94a3b8' }
+                    const sm = SEV_META[e.severity] || SEV_META.info
+                    const open = expanded === e.event_id
+                    return h('div', { key: e.event_id, className: 'dshg-note', style: { cursor: 'pointer' }, onClick: () => setExpanded(open ? null : e.event_id) },
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                        h('span', { style: { color: sm.color, fontSize: 12 } }, '●'),
+                        h('b', { style: { color: tm.color, fontSize: 12 } }, tm.label),
+                        h('span', { style: { flex: 1, fontSize: 12, color: '#cbd5e1' } }, e.title || e.event_type),
+                        h('span', { style: { fontSize: 10.5, color: '#5b6b85' } }, relTime(e.observed_at)),
+                      ),
+                      h('div', { style: { display: 'flex', gap: 8, marginTop: 4, fontSize: 10.5, color: '#6d7f9c', flexWrap: 'wrap' } },
+                        e.logical_node_id ? h('span', null, '节点 ', h('code', null, e.logical_node_id)) : null,
+                        h('span', { style: { color: '#7dd3fc' } }, `建议 ${e.recommended_action}`),
+                        h('span', null, `严重度 ${sm.label}`),
+                      ),
+                      open ? h('div', { style: { marginTop: 6, borderTop: '1px solid var(--g-line)', paddingTop: 6 } },
+                        (e.evidence || []).map((ev, i) => h('div', { key: i, className: 'dshg-noteLine', style: { color: '#9aa7bd' } }, `· ${ev}`)),
+                        h('div', { style: { fontSize: 10, color: '#5b6b85', marginTop: 4 } },
+                          `event_id ${e.event_id} · revision ${e.graph_revision} · ${new Date(e.observed_at).toLocaleString()}`),
+                      ) : null,
+                    )
+                  })),
+            ),
+          ),
+          h('div', { className: 'dshg-sheetFoot' },
+            h('span', { style: { fontSize: 11, color: '#6d7f9c' } }, '与 depgraph(action="events") / /api/depgraph/events 同源'),
+            h('span', { style: { flex: 1 } }),
+            h('button', { className: 'dshg-btn', onClick: () => load() }, h(Icon, { name: 'refresh', size: 13 }), '刷新'),
+            h('button', { className: 'dshg-btn primary', onClick: onClose }, '关闭'),
+          ),
+        ),
+      )
+    }
+
     function DepgraphPage() {
       const [graph, setGraph] = useState(null)
       const [meta, setMeta] = useState(null)
@@ -2141,7 +2327,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Overview / full granularity (design doc §3D). Overview fetches the
-       * server's host-aggregated projection (one node per host, weighted backbone
+       * server's hostAggregated projection (one node per host, weighted backbone
        * edges) and draws that; full draws every entity. The projection is computed
        * server-side so there is a single tested source of truth.
        */
@@ -2216,6 +2402,10 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dshg-stat' },
               '上次扫描 ', h('b', null, relTime(lastScan)),
               meta?.lastScanMs ? h('span', { style: { color: '#5b6b85' } }, ` · ${(meta.lastScanMs / 1000).toFixed(1)}s`) : null),
+            (meta?.revision || graph?.revision)
+              ? h('span', { className: 'dshg-stat', style: { color: '#5b6b85' }, title: '图谱内容修订号（结构身份哈希）：上层编排可据此绑定计划到具体快照，现实漂移即变更' },
+                'rev ', h('b', { style: { color: '#7dd3fc' } }, String(meta?.revision || graph?.revision).slice(0, 8)))
+              : null,
             status?.config?.scanEveryHours
               ? h('span', { className: 'dshg-stat', style: { color: '#5b6b85' } }, `每 ${status.config.scanEveryHours}h 自动`)
               : null,
@@ -2256,6 +2446,21 @@ window.__ModuleLoader__.load({
             onClick: () => setSheet(sheet === 'quality' ? '' : 'quality'),
             title: '图谱质量：覆盖、推断占比、新鲜度、审计与惯例健康',
           }, h(Icon, { name: 'target', size: 14 }), '质量'),
+          h('button', {
+            className: `dshg-btn${sheet === 'butler' ? ' on' : ''}`,
+            onClick: () => setSheet(sheet === 'butler' ? '' : 'butler'),
+            title: '管家：Super-agent 主动 bot 的工单与报告（只读同步），并可进入对话',
+          }, h(Icon, { name: 'spark', size: 14 }), '管家'),
+          h('button', {
+            className: `dshg-btn${sheet === 'events' ? ' on' : ''}`,
+            onClick: () => setSheet(sheet === 'events' ? '' : 'events'),
+            title: '事件源：扫描证明的变化派生的结构化候选事件（observe 模式，不自动执行）',
+          },
+            h(Icon, { name: 'alert', size: 14 }), '事件',
+            (status?.events?.critical || 0) + (status?.events?.warning || 0)
+              ? h('span', { className: 'n', style: { marginLeft: 5, color: status?.events?.critical ? '#f87171' : '#fbbf24' } },
+                String((status?.events?.critical || 0) + (status?.events?.warning || 0)))
+              : null),
           h('button', {
             className: `dshg-btn${sheet === 'decisions' ? ' on' : ''}`,
             onClick: () => setSheet(sheet === 'decisions' ? '' : 'decisions'),
@@ -2367,6 +2572,13 @@ window.__ModuleLoader__.load({
 
           sheet === 'quality'
             ? h(QualityPanel, { graph, meta, decisions, status, onClose: () => setSheet('') })
+            : null,
+
+          sheet === 'butler'
+            ? h(ButlerPanel, { onClose: () => setSheet('') })
+            :
+          sheet === 'events'
+            ? h(EventsPanel, { onClose: () => setSheet('') })
             : null,
 
           sheet === 'decisions'

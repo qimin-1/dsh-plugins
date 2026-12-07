@@ -20,6 +20,8 @@ export const inject = ['tools', 'systemPrompt', 'connection']
 export const DEFAULT_CONFIG = {
   /** Where state/graph/declared live; defaults to $DSH_HOME/depgraph. */
   dataDir: '',
+  /** Butler feed: the Super-agent orchestrator SQLite (read-only) and its panel URL for the conversation entry. */
+  butler: { db: '', panelUrl: '' },
   /** Prompt section order (perception uses 55). */
   promptOrder: 56,
   /** Rescan interval in hours; 0 disables the timer (manual scan still works). */
@@ -39,7 +41,7 @@ export const DEFAULT_CONFIG = {
    * Per-host behaviour and notes, keyed by alias:
    *
    *   hostProfiles:
-   *     desktop: { intermittent: true, addr: 192.168.0.104, note: 台式机，随时关机 }
+   *     desktop: { intermittent: true, addr: 192.0.2.11, note: 台式机，随时关机 }
    *
    * `intermittent` marks a machine that is off most of the day on purpose. Its
    * relationships are real, so it belongs in the graph; its silence is normal, so
@@ -63,6 +65,8 @@ export const DEFAULT_CONFIG = {
     concurrency: 3,
     connectTimeout: 8,
     timeoutMs: 25000,
+    /** Per-alias scan identity, e.g. { laptopA: { user: 'root' } }. */
+    overrides: {},
   },
   /** Free-form host label used in the UI. */
   hostAlias: '',
@@ -76,6 +80,13 @@ export const DEFAULT_CONFIG = {
   maxWarnings: 4,
   /** How many isolated nodes to put in the prompt. */
   maxIsolated: 4,
+  /**
+   * The structured event feed (butler design §9.1). Events are derived from each
+   * scan's diff + audit and kept newest-first up to `cap`. Read-only: an event
+   * is a candidate for an orchestrator to turn into a Ticket, never an order to
+   * execute anything.
+   */
+  events: { cap: 2000 },
   /**
    * laya (the decision gate): deterministic checks over the scanned graph and
    * over rehearsed changes. Advisory in v1 — findings are reported, never
@@ -163,6 +174,14 @@ export function apply(ctx, config = {}) {
     })
   }
   service.hasAnswerer = () => !!userQuestions()
+
+  // In-process event seam (cordis tutorial ch.4): announce each new structured
+  // event so a future orchestrator bridge can `ctx.on('depgraph/event', …)`
+  // without polling the HTTP feed. Best-effort and guarded — a host without an
+  // emitter still gets the durable feed via the tool and the route.
+  if (typeof ctx.emit === 'function') {
+    service.emitEvent = (event) => { try { ctx.emit('depgraph/event', event) } catch { /* never break a scan */ } }
+  }
 
   ctx.effect(
     () => ctx.systemPrompt.section({

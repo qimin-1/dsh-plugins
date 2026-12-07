@@ -56,9 +56,9 @@ test('tree / create / update / move / delete / archive / restore / purge', async
   assert.equal(created.status, 200)
   const rootId = created.json.node.id
 
-  const child = await call('/api/perception/node', 'POST', { op: 'create', parent: rootId, title: '微信', content: '- type: object' })
+  const child = await call('/api/perception/node', 'POST', { op: 'create', parent: rootId, title: 'WX', content: '- type: object' })
   assert.equal(child.status, 200)
-  assert.equal(child.json.node.path, 'apps / 微信')
+  assert.equal(child.json.node.path, 'apps / WX')
 
   const updated = await call('/api/perception/node', 'POST', { op: 'update', id: child.json.node.id, content: '- type: object\n- summary: ok' })
   assert.equal(updated.status, 200)
@@ -94,8 +94,8 @@ test('tree / create / update / move / delete / archive / restore / purge', async
 
 test('search route finds content', async () => {
   const { call } = setup()
-  await call('/api/perception/node', 'POST', { op: 'create', parent: 0, title: '张三', content: '- type: object\n- summary: college friend' })
+  await call('/api/perception/node', 'POST', { op: 'create', parent: 0, title: 'Morgan', content: '- type: object\n- summary: college friend' })
   const res = await call(`/api/perception/search?q=${encodeURIComponent('college friend')}`)
   assert.equal(res.status, 200)
-  assert.ok(res.json.results.some(r => r.title === '张三'))
+  assert.ok(res.json.results.some(r => r.title === 'Morgan'))
 })

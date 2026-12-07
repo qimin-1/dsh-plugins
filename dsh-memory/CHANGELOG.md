@@ -1,5 +1,204 @@
 # Changelog
 
+## 0.2.0 — 2026-11-27
+
+**Two things the memory panel could not answer: what exactly goes into the
+request, and what happens to something the user asked to forget. Both are now
+readable and reversible.**
+
+- **Injected-block preview and self-check.** `service.preview()` renders the
+  same `buildMemoryBlock()` the prompt section uses and returns the exact text,
+  a token estimate, and per-store `used / included / total / budget` — including
+  the truncation count that the budget cap actually caused. It also runs four
+  checks that can genuinely fail: exact duplicates within a store (whitespace
+  normalised, archived excluded), entries shorter than four characters,
+  stores whose single oversized first entry pushed them over budget, and
+  sessions whose last consolidation failed. `GET /api/memory/preview`; the panel
+  opens it with 注入预览 and offers 复制. **Read-only on purpose:** it never calls
+  `noteExposure`, because opening the preview must not change the ranking it is
+  showing (a test asserts exposures are unchanged), and it never calls a model.
+- **Recycle bin instead of hard delete.** `remove` and `removeEntity` now move
+  the whole record — text, dimension, `pinned`, `archived`, `importance`,
+  recall/exposure counters, timestamps — into `<dataDir>/trash.json`. A restore
+  puts the **same id** back (a new id only if that id is somehow taken); purging
+  is a separate, explicit action. `GET|POST /api/memory/trash` lists the bin and
+  accepts `restore` / `purge` / `empty`; `entries` and `status` carry the bin
+  counts for the header badge. The panel's 回收站 shows entries and entity cards
+  separately, with 恢复 / 彻底删除 per row and 清空回收站 as the only bulk erase.
+  The `memory` tool's `remove` description and result note now say "moved to the
+  recycle bin", not "cannot be undone", so the model cannot claim a finality
+  that no longer exists.
+- **Crash ordering, stated because it is a deliberate trade:** the trash write
+  happens before the archive write on removal, and the archive write before the
+  trash write on restore. A crash between the two leaves a visible duplicate
+  (both copies exist), never a silent loss; the archive is small enough that the
+  duplicate is easy to notice and purge.
+- **Not in the backup, on purpose:** export/import still cover the live archive
+  (archived entries included) but not the recycle bin. A backup restores what a
+  person kept; resurrecting what they moved out would undo a decision the file
+  has no context for.
+- **Tests: 232 passed / 0 failed** (was 229): +1 preview (block shape, per-store
+  truncation, duplicate count, exposure untouched), +2 recycle-bin round trips
+  (entry restore/purge and entity restore), the store's old "deletes for real"
+  test rewritten to assert the record survives a restart, and wiring route count
+  15 → 17. `remove` is covered by the same store method the tool and panel use.
+
+## 0.1.9 — 2026-11-27
+
+**Reusable behaviours taken from the Android reference's *memory panel*, plus a
+pass over its small interaction details. Everything here is source-grounded; the
+design note was not treated as authority.**
+
+- **Backup export / import — the archive can now leave and come back.**
+  Android's memory screen has export / import / share (`MainActivity.java:17618`
+  `launchBackupExportPicker`, `:17637` import, `:17652` share). The plugin had no
+  backup path at all. Added:
+  - `store.exportArchive()` — one JSON document (`app`, `backupVersion`,
+    `exportedAt`, `entries`, `entities`) including **archived** entries, because a
+    restore that drops the archive is a lossy restore.
+  - `store.importArchive()` — merge, never replace. Duplicates are recognised by
+    store+content **including archived duplicates** (re-adding a fact someone
+    archived would silently undo that decision). Flags that change meaning
+    survive (`pinned`, `archived`, `importance`, `createdAt`, usage counters);
+    ids are reassigned; future timestamps are clamped; content/entity/attribute
+    sizes and counts are capped so one bad file cannot make the prompt block
+    unshippable; an oversized attribute block is clipped key-by-key rather than
+    dropping the whole card (the live archive has a real card at 4.4 KB).
+  - `GET /api/memory/export` (download with a dated filename) and
+    `POST /api/memory/import` (400 when the document is not a backup).
+  - Panel header: 导入 / 导出; import asks for confirmation with the file's
+    counts, then reports `added / skipped / rejected`.
+- **Archived batch operations.** Android's archived dialog has 全选 / 反选 /
+  清空 / 恢复选中 / 删除选中 (`MainActivity.java:14422`). The panel now grows a
+  selection checkbox on archived rows (only while 含已归档 is on) and a batch bar
+  with 全选归档 / 清空 / 恢复选中 / 删除选中. Deleting is still confirmed and
+  still irreversible; the bar states the count.
+- **Pinned-only filter.** Android has a dedicated pinned view; the panel now has
+  a ★ 只看置顶 toggle beside the store chips.
+- **Action feedback.** Android toasts every completed write (`已删除` etc.);
+  the web panel refreshed silently. Added one short toast line
+  (导出 / 导入 / 批量恢复 / 批量删除) that clears itself after 2.4s.
+- **Esc closes the model picker.** Small keyboard detail so the dialog does not
+  require aiming at 取消.
+- **Tests: 229 passed / 0 failed** (was 222): +4 store (archive round-trip,
+  merge semantics + flag preservation, future-timestamp clamp, oversized
+  attribute clipping), +2 route
+  (export→import is idempotent; a non-backup is refused without writing), +1
+  client guard. The guard exists because the first build of this change used a
+  bare `useRef()` in the new batch selection; the module-level destructuring
+  only lists `useState/useEffect/useCallback/useMemo`, so the panel threw
+  `ReferenceError: Can't find variable: useRef` at render and went blank. Real
+  browser verification caught it before delivery; the test now rejects any
+  non-destructured hook called without the `React.` prefix.
+
+Not adapted, with reasons: the Android **regex extractor** (`MemoryExtractor`,
+`我叫/我喜欢/记住` patterns) writes facts outside the consolidator; keeping one
+write path is what makes dedup and merge reliable, and the consolidator already
+covers those statements. Android's **dimension dropdown** and top-3 summary are
+mobile navigation aids; the web panel shows all dims as chips and filters by
+search. Its **share-to-WX** action has no web equivalent — download covers it.
+
+## 0.1.8 — 2026-11-27
+
+**Two panel-level gaps, both reported from real use: the star chart was boxed
+into a fixed-height strip, and the consolidator's model could only be changed by
+editing the deployment config and restarting.**
+
+- **The star chart fills the page.** The canvas was capped at
+  `clamp(380px, 56vh, 620px)`, which on a desktop left most of the panel empty
+  above and below it. The graph tab is now a flex column: the usage strip stays
+  pinned at the top and the canvas takes every remaining pixel (the
+  budget/last-run cards remain on the two list tabs, so the chart is no longer
+  competing with them for height). The renderer already sizes itself from the
+  canvas rectangle, so no drawing code changed.
+- **The consolidator's model is a real setting, editable from the panel.**
+  - New `lib/settings.js`: `{provider, model}` in `<data dir>/settings.json`,
+    written atomically (temp + rename) and read at call time — no cached copy, so
+    the next consolidation uses a new choice without a restart (C19's closing
+    test is the regression test for exactly this).
+  - Resolution order is now: panel choice → configured `provider`/`model` →
+    route the last real turn used → the product's default model. The first two
+    are deliberate choices; the last two are fallbacks. A failing explicit route
+    does not strike unrelated providers from discovery.
+  - `GET/POST /api/memory/settings` reads and writes the choice; `GET
+    /api/memory/models` lists the host's registered providers and their models
+    (`llm.listProviders` / `listModels`, with the provider's config list as a
+    fallback). A half-filled choice is refused with 400 because half a route can
+    never be called; clearing both fields is a valid way back to the config.
+  - The panel header carries a `整理模型 provider/model` control. It opens a
+    picker populated from the host catalogue, falls back to two text fields when
+    the host advertises no catalogue, and shows the save error in place. The
+    status response now carries the effective route and its source
+    (`settings` / `config` / `session` / `none`).
+- **Tests: 222 passed / 0 failed** (was 210): +7 for the settings module
+  (round-trip, no temp residue, half-route refusal, clear, whitespace rejection,
+  damaged file reported), +4 route/wiring tests (read/write, fallback on clear,
+  400 on half a route, empty catalogue), +1 model-call test proving two calls in
+  one process use different routes with a write between them.
+
+## 0.1.7 — 2026-11-25
+
+**Cross-checked against the Android reference *source* (not its design doc) and
+adapted the behaviours that were genuinely missing.** The doc is a summary and
+drifts from the code; every change below is grounded in a specific Java site.
+
+- **`add` no longer creates exact duplicates.** The Android `manage_memory` tool
+  refuses a re-add of identical trimmed content within a store
+  (`MainActivity.java:11876`, "已存在，未重复添加"); the plugin's tool path had no
+  such guard (only the background pass avoids repeats, by seeing the whole
+  inventory). `add` now returns the existing entry with `duplicate:true`.
+- **`add` refuses a full store and hands back the entries to relieve it.** Android
+  blocks the add when `used + new > budget` and returns the current entries plus a
+  "merge or remove first, then retry" message (`MainActivity.java:11878-11883`,
+  prompt discipline at `:7975`). The plugin now measures store usage the same way
+  the prompt block does and refuses with the five lowest-score non-pinned
+  candidates. The background consolidator is deliberately *not* bounded this way —
+  Android's block is on the assistant tool, not on `insertMemory`.
+- **New `archive` tool action — a non-destructive pressure valve.** Android could
+  only relieve a full store by `replace`/`remove` (rewrite or lose the fact). The
+  store here already keeps an `archived` flag (panel-only until now); exposing it
+  through the tool lets the agent stop injecting an entry without destroying it,
+  and `archived:false` restores it. This is an improvement over the reference, not
+  a copy of it.
+- **`list` and `stats` report per-store usage against the injection budget**
+  (Android `list` returns `usage`, `MainActivity.java:11868`), so pressure is
+  visible before an add is refused.
+- **The consolidation prompt explains what each dimension means.** Android's
+  consolidator prompt spells out all 13 user + 10 self dimensions
+  (`AiClient.java:355-365`); the plugin listed only the names, leaving the model to
+  guess (e.g. 环境 = the user's machines vs a project runtime). The meanings now ride
+  in the prompt.
+- **The lean-work-record discipline rides in the prompt too.** "Record only
+  decision points, state changes, exceptions, outputs; never raw input, no-info
+  intermediate moves, full reasoning, or repeated successes; the test is 'if this
+  went wrong, would I need to look it up?'" In Android this sits in the main
+  assistant's work-method prompt (`MainActivity.java:18755-18758`), not the
+  consolidator — but its purpose is exactly a lean work record, which is what the
+  work store is for, so the semantics adapt to the 序/事/判 guidance. The four kinds
+  are a clutter filter, not a phone feature; they are instantiated for this host
+  (decision = choice of approach/provider; state change = deploy/restart/config/file
+  edit; exception = failure + cause, also a 失败经验 entity; output = artifact/test
+  result/verified fact), and a bare tool call is explicitly not a memory. Scoped to
+  the work store only — user facts still use the dimension ladder.
+- **The panel shows per-store usage on the star-chart landing.** The full budget
+  card sat below the tall canvas, so on the default tab the pressure was out of
+  sight. A compact strip (used / cap + one mini bar per store, plus pinned) now
+  sits directly under the tabs, visible without scrolling; list views keep the
+  full card on top. Archive/restore was already in every row and the drawer.
+- **Removed the panel's tutorial / commentary prose.** The header tagline, the
+  budget explainer, the "how it gets in / recall vs ride-along / corrections" footer,
+  the empty-state coaching, the drag/zoom hint and the 404 debugging note were all
+  unsolicited explanation, not product. The interface now shows only labels, counts,
+  usage bars, the legend and genuine diagnostics (failure reasons, last-run result).
+
+Not adapted, with reasons: compaction (L1.5) is owned by DSH core
+(`packages/compaction`), not this plugin. Knowledge base, diary, persona
+distillation, group memory and phone perception are separate Android subsystems
+outside a full-injection long-term-memory plugin's scope.
+
+Tests: 210 pass (was 202; +5 tool, +3 prompt). Local and deployed lib were
+byte-identical at 0.1.6 before this change.
+
 ## 0.1.6 — 2026-11-22
 
 **The panel gets a star chart.** The list views worked and were legible, but the
@@ -125,7 +324,7 @@ panel/tool fragment-folding path is untouched.
 **Live proof it had happened:** on the real archive, entry 53 (`memory/环境`,
 source `consolidator`) had grown to 2287 characters carrying **six
 verbatim-repeated sentences** — "Windows desktop DESKTOP-CHN4QI1 is reachable…"
-twice, the WorkBuddy directory sentence twice, the seal-site handover sentence
+twice, the WorkBuddy directory sentence twice, the example-site handover sentence
 twice. A scan found **5 of 192 entries affected, 14 repeated sentences in total**.
 The earlier "0 exact duplicates" check counted duplicate *entries*, not repetition
 *within* an entry, so it had missed this.
@@ -295,10 +494,10 @@ On a real machine with 68 session logs:
   phone E2E sessions (`req-a`, `public-test`, `bind-a2`, `bind-a`) that happen to
   share a shape — the "similar words, far apart in time, get their own entry" rule
   doing what it was written for. All 22 `self` entries are first person.
-- the content is genuinely consolidated rather than summarised — one `ali245` card
+- the content is genuinely consolidated rather than summarised — one `relayA` card
   carries the frp port, the nft `default ACCEPT` risk and the pending security
   updates in one place, which is the thing a working agent most needs to not
-  rediscover. A `失败经验` card records that `/root/.hermes/config.yaml` pointed at
+  rediscover. A `失败经验` card records that the agent config pointed at
   `https://api.example.com` without `/v1`, which is why a role produced no reply at all.
 - panel verified in a real browser on that machine: three store columns, the
   entity tab grouped by type with expandable attributes, the failure badge with

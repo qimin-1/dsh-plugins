@@ -3,7 +3,7 @@
 
 It reads the same stdin JSON as tools/laya_classify.py and answers with a
 fixed table, so the Node side can be tested without a checkpoint on disk.
-Text naming "ali245" gets a high confidence, anything else a low one.
+Text naming "relayA" gets a high confidence, anything else a low one.
 """
 import json
 import sys
@@ -20,7 +20,7 @@ except Exception as exc:
 results = []
 for item in items:
     text = str(item.get("text") or "")
-    kind = "high" if "ali245" in text else "low"
+    kind = "high" if "relayA" in text else "low"
     results.append({
         "id": item.get("id", ""),
         "choice": "depends-on",

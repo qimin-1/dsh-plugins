@@ -8,7 +8,7 @@ const node = (graph, id) => graph.nodes.find(n => n.id === id)
 function machine(overrides = {}) {
   return {
     scannedAt: 1770000000000,
-    host: { hostname: 'laptop', alias: 'lan105', os: 'Ubuntu', kernel: '6.8', cpu: '', cores: 0, memGB: 0, diskPct: 0, uptime: '' },
+    host: { hostname: 'laptop', alias: 'laptopA', os: 'Ubuntu', kernel: '6.8', cpu: '', cores: 0, memGB: 0, diskPct: 0, uptime: '' },
     ports: [],
     containers: [],
     services: [],
@@ -111,7 +111,7 @@ test('a container with no visible socket still exists as a service', () => {
 
 test('a tunnel gets a hard edge to the relay host it dials', () => {
   const state = machine({
-    sshHosts: [{ alias: 'ali245', hostname: '198.51.100.13', port: 22 }],
+    sshHosts: [{ alias: 'relayA', hostname: '198.51.100.13', port: 22 }],
     ports: [{ port: 51829, proc: 'new-api', pid: 20, unit: 'new-api.service', container: '', addr: '*', uid: 1000 }],
     services: [{ id: 'svc:laptop/new-api.service', name: 'new-api.service', kind: 'systemd', state: 'running' }],
     tunnels: [{
@@ -121,7 +121,7 @@ test('a tunnel gets a hard edge to the relay host it dials', () => {
     }],
   })
   const g = buildGraph(state)
-  const e = edge(g, 'tunnel:laptop/frpc#newapi', 'host:ali245', 'tunnels_via')
+  const e = edge(g, 'tunnel:laptop/frpc#newapi', 'host:relayA', 'tunnels_via')
   assert.ok(e, 'the relay is a machine, and the tunnel depends on it')
   assert.equal(e.hard, true)
   assert.ok(e.evidence.includes('serverAddr'))
@@ -147,7 +147,7 @@ test('a remote scan becomes real nodes under its ssh alias', () => {
   const state = machine({
     remotes: [{
       scannedAt: 1770000000000,
-      host: { hostname: 'vm-example-01', alias: 'jdcloud', addr: '203.0.113.12', status: 'remote', os: 'Ubuntu', kernel: '6.8' },
+      host: { hostname: 'vm-example-01', alias: 'vmB', addr: '203.0.113.12', status: 'remote', os: 'Ubuntu', kernel: '6.8' },
       addr: '203.0.113.12',
       ports: [{ port: 443, addr: '*', uid: 0, proc: '', pid: 0, unit: '', container: '' }],
       containers: [],
@@ -160,7 +160,7 @@ test('a remote scan becomes real nodes under its ssh alias', () => {
     }],
   })
   const g = buildGraph(state)
-  const host = node(g, 'host:jdcloud')
+  const host = node(g, 'host:vmB')
   assert.ok(host, 'a machine that answered is a first-class host, named the way the user names it')
   assert.equal(host.attrs.status, 'remote')
   assert.equal(host.attrs.hostname, 'vm-example-01')
@@ -171,7 +171,7 @@ test('a remote scan becomes real nodes under its ssh alias', () => {
 
 test('an agent bound to a scanned remote host lands on that host', () => {
   const state = machine({
-    sshHosts: [{ alias: 'jdcloud', hostname: '203.0.113.12', port: 22 }],
+    sshHosts: [{ alias: 'vmB', hostname: '203.0.113.12', port: 22 }],
     agents: [{
       id: 'agent:laptop/zcode', name: 'zcode', kind: 'cli', host: 'host:laptop',
       configPath: '~/.zcode/cli/config.json',
@@ -179,7 +179,7 @@ test('an agent bound to a scanned remote host lands on that host', () => {
     }],
   })
   const g = buildGraph(state)
-  const e = edge(g, 'endpoint:https://203.0.113.12/v1', 'host:jdcloud', 'routes_to')
+  const e = edge(g, 'endpoint:https://203.0.113.12/v1', 'host:vmB', 'routes_to')
   assert.ok(e, 'the endpoint resolves to the machine we scan, not to a guessed domain')
   assert.equal(e.hard, false, 'we know the host, not that this port answers')
 })
@@ -190,12 +190,12 @@ test('a machine that is off on purpose is not counted with the dead ones', () =>
   // to hosts that are genuinely down.
   const state = machine({
     sshHosts: [
-      { alias: 'hk', hostname: '198.51.100.14', port: 22 },
-      { alias: 'desktop', hostname: '192.168.0.104', port: 22, intermittent: true },
+      { alias: 'relayB', hostname: '198.51.100.14', port: 22 },
+      { alias: 'desktop', hostname: '192.0.2.11', port: 22, intermittent: true },
     ],
     reachability: [
-      { alias: 'hk', host: '198.51.100.14', port: 22, reachable: true },
-      { alias: 'desktop', host: '192.168.0.104', port: 22, reachable: false, intermittent: true },
+      { alias: 'relayB', host: '198.51.100.14', port: 22, reachable: true },
+      { alias: 'desktop', host: '192.0.2.11', port: 22, reachable: false, intermittent: true },
     ],
   })
   const g = buildGraph(state)

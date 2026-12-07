@@ -564,3 +564,16 @@ test('the hard-coded fallbacks assume the light theme the product ships', async 
   // The border only has to be visible, not readable.
   assert.ok(fallbackOf('line'), 'line needs a fallback')
 })
+
+test('hooks that are not destructured are always called through React', () => {
+  // A bare `useRef` is a ReferenceError at render time, and it takes the whole
+  // panel down to a blank page — which is exactly what shipped once with the
+  // batch-selection feature before the browser check caught it. `useState` and
+  // friends are destructured at the top of the module; anything else has to be
+  // namespaced.
+  const source = fs.readFileSync(clientFile, 'utf8')
+  for (const hook of ['useRef', 'useReducer', 'useLayoutEffect', 'useContext', 'useTransition', 'useDeferredValue', 'useId']) {
+    const bare = new RegExp(`(?<!React\\.)\\b${hook}\\s*\\(`)
+    assert.equal(bare.test(source), false, `${hook} must be called as React.${hook}`)
+  }
+})

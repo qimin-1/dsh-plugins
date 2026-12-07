@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "长期记忆：三份记忆每轮全量注入，后台从会话日志自动整理",
   "type": "module",

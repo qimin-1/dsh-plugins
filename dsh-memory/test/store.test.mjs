@@ -66,7 +66,7 @@ test('corrections, safety and reminders start with a higher importance', () => {
   const { store } = tmpStore()
   const corr = store.add({ content: '别再自动加 memory', dim: CORRECTION_DIM })
   const safe = store.add({ content: '不碰生产库', dim: '安全' })
-  const imp = store.add({ content: '11 月 30 号要续费 ali245', dim: '重要' })
+  const imp = store.add({ content: '11 月 30 号要续费 relayA', dim: '重要' })
   const note = store.add({ content: '查过一遍', dim: '笔记' })
   assert.equal(corr.importance, 0.8)
   assert.equal(safe.importance, 0.8)
@@ -109,12 +109,12 @@ test('update rejects an unknown id and empty content', () => {
 test('merge joins text and is idempotent for text already present', () => {
   const { store } = tmpStore()
   const e = store.add({ content: '用户在用 Ubuntu 26.04' })
-  const first = store.merge(e.id, '机器是 Dell G3')
+  const first = store.merge(e.id, '机器是 ExampleBook 14')
   assert.equal(first.ok, true)
-  assert.equal(store.get(e.id).content, '用户在用 Ubuntu 26.04 机器是 Dell G3')
-  const again = store.merge(e.id, '机器是 Dell G3')
+  assert.equal(store.get(e.id).content, '用户在用 Ubuntu 26.04 机器是 ExampleBook 14')
+  const again = store.merge(e.id, '机器是 ExampleBook 14')
   assert.equal(again.unchanged, true)
-  assert.equal(store.get(e.id).content, '用户在用 Ubuntu 26.04 机器是 Dell G3')
+  assert.equal(store.get(e.id).content, '用户在用 Ubuntu 26.04 机器是 ExampleBook 14')
 })
 
 test('merge on a correction is refused too', () => {
@@ -125,13 +125,43 @@ test('merge on a correction is refused too', () => {
   assert.match(r.error, /append-only/)
 })
 
-test('remove deletes for real, and is the only path that does', () => {
+test('remove moves an entry to the recycle bin instead of erasing it', () => {
   const { store } = tmpStore()
-  const e = store.add({ content: 'forget me' })
+  const e = store.add({ content: 'forget me', pinned: true })
   const r = store.remove(e.id)
   assert.equal(r.ok, true)
   assert.equal(store.all().length, 0)
-  assert.equal(store.remove(e.id).ok, false)
+  const bin = store.listTrash()
+  assert.equal(bin.total, 1)
+  assert.equal(bin.entries[0].entry.content, 'forget me')
+  assert.equal(bin.entries[0].entry.pinned, true, 'flags survive the move')
+  assert.equal(store.remove(e.id).ok, false, 'it is no longer in the live archive')
+
+  const back = store.restoreTrash('entry', bin.entries[0].trashId)
+  assert.equal(back.ok, true)
+  assert.equal(store.get(e.id).content, 'forget me', 'the original id is reused')
+
+  store.remove(e.id)
+  const again = store.listTrash().entries[0]
+  assert.equal(store.purgeTrash('entry', again.trashId).ok, true)
+  assert.equal(store.listTrash().total, 0)
+  assert.equal(store.get(e.id), undefined)
+})
+
+test('the recycle bin is persisted, not just held in memory', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-memory-trash-'))
+  const first = new MemoryStore({ dataDir: dir })
+  const e = first.add({ content: 'survives a restart' })
+  first.remove(e.id)
+  first.flush()
+
+  const second = new MemoryStore({ dataDir: dir })
+  assert.equal(second.all().length, 0)
+  const bin = second.listTrash()
+  assert.equal(bin.total, 1)
+  const back = second.restoreTrash('entry', bin.entries[0].trashId)
+  assert.equal(back.ok, true)
+  assert.equal(second.all().length, 1)
 })
 
 test('pinning is stored and reflected in stats-independent reads', () => {
@@ -328,4 +358,80 @@ test('stats separate the two stores and count archived entries apart', () => {
   assert.equal(s.memory, 2)
   assert.equal(s.self, 1)
   assert.equal(s.total, 3)
+})
+
+/* ------------------------------ backup ----------------------------------- */
+
+test('export carries archived entries and entity cards too', () => {
+  const { store } = tmpStore()
+  store.add({ content: '活着的', store: STORE_USER })
+  store.add({ content: '被归档的', store: STORE_USER })
+  store.setArchived(2, true)
+  store.upsertEntity({ name: 'hostA', type: '技术', attributes: { role: '内网服务器' } })
+
+  const doc = store.exportArchive()
+  assert.equal(doc.app, 'dsh-memory')
+  assert.equal(doc.backupVersion, 1)
+  assert.equal(doc.entries.length, 2)
+  assert.equal(doc.entries.filter(e => e.archived).length, 1)
+  assert.equal(doc.entities.length, 1)
+  assert.equal(doc.entities[0].name, 'hostA')
+})
+
+test('import merges by store+content and preserves the flags that change meaning', () => {
+  const { store } = tmpStore()
+  store.add({ content: '已有的一条', store: STORE_USER })
+  const createdAt = Date.now() - 86_400_000
+  const result = store.importArchive({
+    entries: [
+      { content: '已有的一条', store: STORE_USER },
+      {
+        content: '导入的一条', store: STORE_USER, dim: '重要', pinned: true, archived: true,
+        importance: 0.9, createdAt, recalls: 7, exposures: 42,
+      },
+      { content: '   ', store: STORE_USER },
+    ],
+    entities: [
+      { name: 'hostA', type: '技术', attributes: { role: '内网服务器' } },
+      { name: 'hostA', type: '技术', attributes: { avx: 'no-avx2' } },
+    ],
+  })
+  assert.equal(result.added, 1)
+  assert.equal(result.skipped, 1, 'the duplicate is skipped, not added twice')
+  assert.equal(result.rejected, 1, 'empty content is rejected')
+  assert.equal(result.entitiesAdded, 1)
+  assert.equal(result.entitiesMerged, 1, 'the second card completes the first')
+
+  const imported = store.all().find(e => e.content === '导入的一条')
+  assert.equal(imported.id, 2)
+  assert.equal(imported.pinned, true)
+  assert.equal(imported.archived, true)
+  assert.equal(imported.importance, 0.9)
+  assert.equal(imported.createdAt, createdAt)
+  assert.equal(imported.recalls, 7)
+  assert.equal(imported.source, 'import')
+  assert.deepEqual(store.entities()[0].attributes, { role: '内网服务器', avx: 'no-avx2' })
+})
+
+test('an oversized entity attribute block is clipped, not dropped', () => {
+  const { store } = tmpStore()
+  const result = store.importArchive({
+    entries: [],
+    entities: [{ name: '大卡', type: '技术', attributes: { a: 'x'.repeat(9000), b: 'y'.repeat(9000) } }],
+  })
+  assert.equal(result.entitiesAdded, 1, 'the card survives even when its attributes do not fit')
+  assert.equal(result.attrsClipped, 1)
+  const card = store.entities().find(e => e.name === '大卡')
+  assert.ok(card)
+  assert.deepEqual(Object.keys(card.attributes), ['a'], 'the first key fits, the second does not')
+  assert.ok(JSON.stringify(card.attributes).length <= 16000)
+})
+
+test('an imported timestamp in the future is clamped instead of outranking everything', () => {
+  const { store } = tmpStore()
+  store.importArchive({
+    entries: [{ content: '未来写的', store: STORE_USER, createdAt: Date.now() + 10 * 86_400_000 }],
+  })
+  const e = store.all()[0]
+  assert.ok(e.createdAt <= Date.now())
 })

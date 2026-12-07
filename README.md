@@ -10,9 +10,9 @@
 
 | 插件 | 版本 | 一句话 |
 |---|---|---|
-| [dsh-depgraph](dsh-depgraph/) | 1.9.0 | **依赖沙盘**：把机器上真实的依赖关系扫出来画成 3D 星图，并给 agent 一把「改这里会影响谁」的尺子 |
-| [dsh-memory](dsh-memory/) | 0.1.6 | **长期记忆**：三份记忆每轮整块注入，后台从会话日志自动整理，且**不删除** |
-| [dsh-perception](dsh-perception/) | 1.1.0 | **感知档案**：一棵会自己长大的环境知识树，只注入标题骨架，细节按需读取 |
+| [dsh-depgraph](dsh-depgraph/) | 1.11.3 | **依赖沙盘**：把机器上真实的依赖关系扫出来画成 3D 星图，并给 agent 一把「改这里会影响谁」的尺子 |
+| [dsh-memory](dsh-memory/) | 0.2.0 | **长期记忆**：三份记忆每轮整块注入，后台从会话日志自动整理，且**不删除** |
+| [dsh-perception](dsh-perception/) | 1.3.3 | **感知档案**：一棵会自己长大的环境知识树，只注入标题骨架，细节按需读取 |
 
 ### dsh-depgraph —— 别在改东西的时候打断别人
 
@@ -61,7 +61,7 @@
 | [dsh-event-sounds](dsh-event-sounds/) | 0.1.4 | 事件提示音：任务完成 / 提问 / 请求审批时播放提示音（WebAudio 合成，无音频文件） |
 | [dsh-usage-monitor](dsh-usage-monitor/) | 0.1.1 | 悬浮用量面板：窗口角落常驻，显示 Go / DeepSeek / New API 用量 |
 | [dsh-wallpaper-plus](dsh-wallpaper-plus/) | 0.1.4 | 全屏壁纸：支持图片或短视频作背景，导入视频自动切暗色，可切换视频声音 |
-| [dsh-mobile-mode](dsh-mobile-mode/) | 0.1.0 | Web 端手机布局：单列对话、侧栏滑入抽屉、全屏设置面板（视口 < 768px 生效，桌面端零影响） |
+| [dsh-mobile-mode](dsh-mobile-mode/) | 0.2.1 | Web 端手机布局：单列对话、侧栏滑入抽屉、全屏设置面板（视口 < 768px 生效，桌面端零影响） |
 
 ---
 

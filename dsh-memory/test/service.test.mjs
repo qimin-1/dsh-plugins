@@ -155,7 +155,7 @@ test('a consolidator merge replaces the entry with the full merged text, not app
   const seed = store.add({ content: 'The laptop runs Ubuntu 26.04.', store: 'memory', dim: '环境' })
   const log = twoTurnLog({ sessionId: 'session-merge' })
   log.toDisk(service.config.sessionsDir)
-  const merged = 'The laptop runs Ubuntu 26.04 on a Dell G3 3579, wired at 192.168.0.105.'
+  const merged = 'The laptop runs Ubuntu 26.04 on a ExampleBook 14, wired at 192.0.2.12.'
   service.ask = async () => JSON.stringify({
     ops: [{ op: 'merge', id: seed.id, store: 'memory', dim: '环境', content: merged }],
   })
@@ -193,7 +193,7 @@ test('the same entity named twice completes one card instead of making two', asy
     return JSON.stringify({
       ops: [],
       entities: [{
-        name: 'lan105',
+        name: 'laptopA',
         type: round === 1 ? '地点' : '技术',
         attributes: round === 1 ? { 关系: '笔记本' } : { 系统: 'Ubuntu 26.04' },
       }],

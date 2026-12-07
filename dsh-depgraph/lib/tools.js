@@ -1,7 +1,7 @@
 /**
  * The `depgraph` tool: the agent's way into the graph.
  *
- * Ten actions, deliberately small:
+ * Eleven actions, deliberately small:
  *   impact  who breaks if this changes (the reason the plugin exists)
  *   plan    rehearse a change before making it: "if I do this, who is hit"
  *   gate    the same rehearsal, judged: pass / warn / block before executing
@@ -12,6 +12,7 @@
  *   query   find entities / read one entity with its relations
  *   scan    rebuild the graph from the real machine
  *   diff    what changed since the previous scan
+ *   events  the structured, idempotent change-event feed (Depgraph Source)
  *
  * `impact` never merges guesses into facts: the hard list and the guessed list
  * come back separately, so the model cannot silently trust a port guess.
@@ -23,8 +24,9 @@
 import { impact, formatImpact, formatDiff, actionFor, diff } from './impact.js'
 import { simulate, formatPlan, CHANGE_OPS } from './simulate.js'
 import { gateChange, renderReport, freshness } from './gate.js'
+import { EVENT_TYPES, EVENT_SEVERITIES } from './events.js'
 
-const ACTIONS = ['impact', 'plan', 'gate', 'ask', 'decide', 'feedback', 'classify', 'query', 'scan', 'diff']
+const ACTIONS = ['impact', 'plan', 'gate', 'ask', 'decide', 'feedback', 'classify', 'query', 'scan', 'diff', 'events']
 
 function text(value) {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }]
@@ -80,7 +82,9 @@ export function createDepgraphTool(service, config = {}) {
       'accepted rows are guesses, not facts, and are never written into the graph; ' +
       'query = find nodes (q text, type filter, or id for one node with its relations); ' +
       'scan = re-scan the machine (and the ssh hosts that answer) now, read-only, and get the diff + the gate audit; ' +
-      'diff = what changed since the previous scan. ' +
+      'diff = what changed since the previous scan; ' +
+      'events = the structured change-event feed (Depgraph Source): idempotent events with event_id / event_type / logical_node_id / graph_revision / severity / evidence / recommended_action, filterable by event_type, severity, node, since, limit. OBSERVE mode: events are candidates for an orchestrator to turn into work, never an order to execute — this plugin still never writes reality. ' +
+      'Every structural return carries graph_revision (a stable content hash of the snapshot) so a caller can bind a plan to the exact graph it was computed on; plan/gate also return touches {writes, reads} = the logical node ids a real executor would lock. ' +
       `plan ops: ${CHANGE_OPS.join(' | ')} — ` +
       '{op:"remove", id} takes an entity away; ' +
       '{op:"repoint", id, to} changes where a tunnel/domain/upstream points; ' +
@@ -122,6 +126,9 @@ export function createDepgraphTool(service, config = {}) {
         note: { type: 'string', description: 'For decide: optional free text from the user.' },
         irreversible: { type: 'boolean', description: 'For decide: set true when the choice cannot be undone (delete/rebuild/destroy). Such a choice never becomes a convention. Omit to let the situation name decide conservatively.' },
         outcome: { type: 'string', enum: ['ok', 'bad'], description: 'For feedback: how the choice turned out. bad suspends the matching convention; ok rehabilitates it.' },
+        event_type: { type: 'string', enum: EVENT_TYPES, description: 'For events: filter to one event type.' },
+        severity: { type: 'string', enum: EVENT_SEVERITIES, description: 'For events: filter to one severity (critical | warning | info).' },
+        since: { type: 'integer', description: 'For events: only events observed at or after this epoch-ms timestamp.' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -150,10 +157,26 @@ export function createDepgraphTool(service, config = {}) {
           edges: result.graph.stats.edges,
           hosts: result.graph.stats.hosts,
           remote_scanned: result.graph.stats.remoteScanned,
+          revision: result.revision,
           diff: result.summary,
           audit: result.audit ? { verdict: result.audit.verdict, counts: result.audit.counts, findings: result.audit.findings.slice(0, 12) } : null,
+          events: result.events || null,
           warnings: result.graph.stats.warnings.slice(0, 8),
           remote: (result.state?.remoteStatus || []).map(r => ({ host: r.alias, status: r.status })),
+        }
+      }
+
+      if (action === 'events') {
+        const list = service.events({ type: a.event_type, severity: a.severity, node: a.node, since: a.since, limit: a.limit })
+        const summary = service.eventSummary()
+        return {
+          success: true,
+          revision: summary.revision,
+          total_in_feed: summary.total,
+          counts: { critical: summary.critical, warning: summary.warning, info: summary.info },
+          shown: list.length,
+          events: list,
+          note: 'observe 模式：这些是结构化候选事件（供上层编排转成工单），本插件不会据此自动执行任何变更',
         }
       }
 
@@ -175,6 +198,7 @@ export function createDepgraphTool(service, config = {}) {
           changed: delta.changed,
           edges_added: delta.edgesAdded.length,
           edges_removed: delta.edgesRemoved.length,
+          revision: graph.revision,
           last_scan_at: service.store.meta().lastScanAt || 0,
         }
       }
@@ -195,6 +219,7 @@ export function createDepgraphTool(service, config = {}) {
           depends_on: result.up.hard.map(n => ({ type: n.type, name: n.name })),
           stale: fresh.stale,
           graph_age_ms: fresh.ageMs,
+          revision: graph.revision,
           rendered: formatImpact(result) + (fresh.stale ? `\n注意：图谱已 ${Math.round(fresh.ageHours)} 小时未扫描，结论基于旧快照，建议先 action=scan。` : ''),
         }
       }
@@ -219,6 +244,8 @@ export function createDepgraphTool(service, config = {}) {
           breaks: result.breaks.slice(0, 20),
           steps: result.steps,
           handling_order: result.handlingOrder,
+          touches: result.touches,
+          revision: graph.revision,
           rendered: formatPlan(result),
         }
       }
@@ -247,6 +274,8 @@ export function createDepgraphTool(service, config = {}) {
           covered_by_convention: result.coveredByConvention,
           stale: result.stale,
           graph_age_ms: result.graphAgeMs,
+          touches: result.touches,
+          revision: graph.revision,
           rehearsal: result.rehearsal,
           note: result.verdict === 'block'
             ? '闸门判拦截：不要执行，把 findings 汇报给用户拍板'
@@ -374,6 +403,7 @@ export function createDepgraphTool(service, config = {}) {
             success: true,
             node: { ...node, action: actionFor(node.type) },
             relations: relations(graph, node.id),
+            revision: graph.revision,
           }
         }
         const q = String(a.q || '').trim().toLowerCase()
@@ -389,6 +419,7 @@ export function createDepgraphTool(service, config = {}) {
           nodes: rows.slice(0, limit).map(nodeBrief),
           stats: graph.stats.byType,
           isolated: (graph.stats.isolated || []).slice(0, 20),
+          revision: graph.revision,
           hint: 'pass id=<node id> to get one node with its relations, or action=impact to see what it drags along',
         }
       }

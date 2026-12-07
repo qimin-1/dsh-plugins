@@ -208,7 +208,7 @@ test('transcriptFrom drops harness injections by their declared source', () => {
     { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] },
     { role: 'user', source: { kind: 'agent-instructions' }, content: [{ type: 'text', text: '<system-reminder>workspace rules…' }] },
     { role: 'user', source: { kind: 'skill-catalog' }, content: [{ type: 'text', text: '<system-reminder>A skill is…' }] },
-    { role: 'user', source: { kind: 'plugin:hindsight' }, content: [{ type: 'text', text: '<hindsight_pages>…' }] },
+    { role: 'user', source: { kind: 'plugin:notesKb' }, content: [{ type: 'text', text: '<notesKb_pages>…' }] },
     { role: 'user', source: { kind: 'dsh-mnemon' }, content: [{ type: 'text', text: 'MNEMON RUNTIME MEMORY SNAPSHOT' }] },
   ]
   const t = transcriptFrom(messages)
@@ -239,4 +239,33 @@ test('a correction add is parsed with its dimension intact', () => {
   const answer = JSON.stringify({ ops: [{ op: 'add', store: 'memory', dim: CORRECTION_DIM, content: '不要自动加记忆' }] })
   const { ops } = parseOps(answer)
   assert.equal(ops[0].dim, CORRECTION_DIM)
+})
+
+test('the consolidation prompt explains what each dimension means, not just its name', () => {
+  // Mirrors AiClient.consolidateMemories: a bare name list misfiles entries
+  // (e.g. 环境 = the user's machines vs the project runtime). The meanings must ride.
+  const prompt = buildConsolidationPrompt({ existing: '', transcript: '[User] hi' })
+  assert.match(prompt, /称呼 = what to call him/)
+  assert.match(prompt, /纠正 = what he has corrected you on/)
+  assert.match(prompt, /环境 = his devices, network/)
+  assert.match(prompt, /存在 = your thinking about/)
+  assert.match(prompt, /What the self dimensions mean/)
+})
+
+test('the consolidation prompt carries the lean-work-record discipline', () => {
+  // Adapted from the reference build's recording discipline (MainActivity.java:18755-18758):
+  // four kinds to keep, four to skip, and the "would I need this if it broke" test.
+  const prompt = buildConsolidationPrompt({ existing: '', transcript: '[User] hi' })
+  assert.match(prompt, /Record only four kinds: decision points, state changes, exceptions, outputs/)
+  assert.match(prompt, /repeated successes/)
+  assert.match(prompt, /if this went wrong later, would you need to look this entry up/)
+})
+
+test('the four-kind discipline is instantiated for server work, not phone work', () => {
+  // The categories transfer, but their examples must match this host (deploys/restarts/
+  // config edits), and a bare tool call must not be filed as a memory.
+  const prompt = buildConsolidationPrompt({ existing: '', transcript: '[User] hi' })
+  assert.match(prompt, /This work is on machines and services/)
+  assert.match(prompt, /state change = a deploy/)
+  assert.match(prompt, /A tool call or a command run is not itself a memory/)
 })

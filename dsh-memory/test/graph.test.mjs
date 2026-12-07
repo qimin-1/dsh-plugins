@@ -65,14 +65,14 @@ const AA_GRAPHIC = 3
 /* -------------------------------- fixtures -------------------------------- */
 
 const entries = [
-  { id: 1, store: 'memory', dim: '环境', content: '用户的笔记本是 lan105，跑 Ubuntu 26.04。', score: 2, recalls: 3, pinned: false, archived: false },
-  { id: 2, store: 'work', dim: '事', content: '在 ali245 上部署了 frps，端口 48656。', score: 1, recalls: 0, pinned: false, archived: false },
+  { id: 1, store: 'memory', dim: '环境', content: '用户的笔记本是 laptopA，跑 Ubuntu 26.04。', score: 2, recalls: 3, pinned: false, archived: false },
+  { id: 2, store: 'work', dim: '事', content: '在 relayA 上部署了 frps，端口 48656。', score: 1, recalls: 0, pinned: false, archived: false },
   { id: 3, store: 'self', dim: '身份', content: '我是用户的长期记忆助手。', score: 0.5, recalls: 0, pinned: true, archived: false },
-  { id: 4, store: 'memory', dim: '笔记', content: '一条归档的旧笔记，提到 lan105。', score: 0, recalls: 0, pinned: false, archived: true },
+  { id: 4, store: 'memory', dim: '笔记', content: '一条归档的旧笔记，提到 laptopA。', score: 0, recalls: 0, pinned: false, archived: true },
 ]
 const entities = [
-  { id: 10, name: 'lan105', type: '地点', useCount: 5, attributes: { os: 'Ubuntu 26.04' } },
-  { id: 11, name: 'ali245', type: '项目', useCount: 2, attributes: { port: 48656 } },
+  { id: 10, name: 'laptopA', type: '地点', useCount: 5, attributes: { os: 'Ubuntu 26.04' } },
+  { id: 11, name: 'relayA', type: '项目', useCount: 2, attributes: { port: 48656 } },
   { id: 12, name: 'frps', type: '技术', useCount: 1, attributes: {} },
   { id: 13, name: 'X', type: '结论', useCount: 0, attributes: {} }, // too short to link
 ]
@@ -106,11 +106,11 @@ test('every memory and entity becomes a node with its kind, cluster and colour',
 test('a memory links to each entity it mentions by name, and degrees count both ends', async () => {
   const g = await loadGraph()
   const { nodes, edges } = g.buildMemoryGraph(entries, entities)
-  // entry 1 mentions lan105; entry 2 mentions ali245 and frps; entry 4 mentions lan105.
+  // entry 1 mentions laptopA; entry 2 mentions relayA and frps; entry 4 mentions laptopA.
   const keys = edges.map((e) => e.key).sort()
   assert.deepEqual(keys, ['m1->e10', 'm2->e11', 'm2->e12', 'm4->e10'].sort())
   const deg = (id) => nodes.find((n) => n.id === id).degree
-  assert.equal(deg('m2'), 2) // ali245 + frps
+  assert.equal(deg('m2'), 2) // relayA + frps
   assert.equal(deg('e10'), 2) // mentioned by m1 and m4
   assert.equal(deg('e12'), 1)
   assert.equal(deg('m3'), 0) // mentions nothing linkable
@@ -129,8 +129,8 @@ test('a name shorter than two characters never links, but its card still appears
 test('mention matching is case-insensitive and produces no duplicate edges', async () => {
   const g = await loadGraph()
   const { edges } = g.buildMemoryGraph(
-    [{ id: 1, store: 'work', dim: '事', content: 'LAN105 lan105 Lan105' }],
-    [{ id: 10, name: 'lan105', type: '地点' }],
+    [{ id: 1, store: 'work', dim: '事', content: 'LAN105 laptopA Lan105' }],
+    [{ id: 10, name: 'laptopA', type: '地点' }],
   )
   assert.equal(edges.length, 1, 'three mentions, one edge')
   assert.equal(edges[0].key, 'm1->e10')

@@ -51,6 +51,7 @@ export class DepgraphStore {
     this.metaFile = path.join(this.dir, 'meta.json')
     this.decisionsFile = path.join(this.dir, 'decisions.jsonl')
     this.outcomesFile = path.join(this.dir, 'outcomes.jsonl')
+    this.eventsFile = path.join(this.dir, 'events.jsonl')
   }
 
   state() { return readJson(this.stateFile, null) }
@@ -85,6 +86,52 @@ export class DepgraphStore {
     } catch {
       return []
     }
+  }
+
+  /** The event feed (append-only jsonl; a torn line is skipped, never fatal). */
+  events() {
+    try {
+      const raw = fs.readFileSync(this.eventsFile, 'utf8')
+      const out = []
+      for (const line of raw.split('\n')) {
+        const s = line.trim()
+        if (!s) continue
+        try {
+          const e = JSON.parse(s)
+          if (e && e.event_id) out.push(e)
+        } catch { /* a torn line is skipped, never fatal */ }
+      }
+      return out
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Append derived events, deduped by event_id against what is already stored
+   * (butler design §9.1: the same condition polled twice must not create two
+   * events). Capped to the newest `cap` so the feed cannot grow without bound.
+   * Atomic (tmp + rename). Returns how many were genuinely new.
+   */
+  appendEvents(list, cap = 2000) {
+    const incoming = Array.isArray(list) ? list.filter(e => e && e.event_id) : []
+    if (!incoming.length) return { added: 0, total: this.events().length, fresh: [] }
+    const existing = this.events()
+    const have = new Set(existing.map(e => e.event_id))
+    const fresh = []
+    for (const e of incoming) {
+      if (have.has(e.event_id)) continue
+      have.add(e.event_id)
+      fresh.push(e)
+    }
+    if (!fresh.length) return { added: 0, total: existing.length, fresh: [] }
+    const merged = [...existing, ...fresh]
+    const kept = merged.length > cap ? merged.slice(merged.length - cap) : merged
+    ensureDir(path.dirname(this.eventsFile))
+    const tmp = `${this.eventsFile}.tmp`
+    fs.writeFileSync(tmp, kept.map(e => JSON.stringify(e)).join('\n') + '\n')
+    fs.renameSync(tmp, this.eventsFile)
+    return { added: fresh.length, total: kept.length, fresh }
   }
 
   conventions(runNeeded = 3) { return conventions(this.decisions(), runNeeded, this.outcomes()) }

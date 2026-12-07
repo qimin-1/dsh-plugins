@@ -7,7 +7,7 @@ function fixture(overrides = {}) {
   return {
     scannedAt: 1770000000000,
     host: {
-      hostname: 'laptop', alias: 'lan105', os: 'Ubuntu 26.04', kernel: '6.8.0',
+      hostname: 'laptop', alias: 'laptopA', os: 'Ubuntu 26.04', kernel: '6.8.0',
       cpu: 'i7', cores: 8, memGB: 32, diskPct: 41, uptime: 999999,
     },
     ports: [
@@ -35,7 +35,7 @@ function fixture(overrides = {}) {
     domains: [],
     certs: [{ id: 'cert:ds.example.com', name: 'ds.example.com', host: 'host:laptop', path: '/etc/ssl/ds.pem', expiresInDays: 60 }],
     keyRefs: [{ id: 'keyref:laptop/secret.key', name: 'secret.key', host: 'host:laptop', path: '/root/secret.key', size: 32, mtime: 1 }],
-    reachability: [{ alias: 'hk', host: '198.51.100.14', port: 22, reachable: false }],
+    reachability: [{ alias: 'relayB', host: '198.51.100.14', port: 22, reachable: false }],
     ...overrides,
   }
 }
@@ -144,10 +144,10 @@ test('a listening port whose process is invisible still resolves the tunnel', ()
 test('a machine in the fleet is never listed as an orphan', () => {
   const graph = buildGraph(fixture({ reachability: [
     { alias: 'dev', host: '10.0.0.9', port: 22, reachable: false },
-    { alias: 'hk', host: '198.51.100.14', port: 22, reachable: true },
+    { alias: 'relayB', host: '198.51.100.14', port: 22, reachable: true },
   ] }))
-  assert.ok(graph.nodes.some(n => n.id === 'host:hk'), 'a machine that answered is in the fleet')
-  assert.ok(!graph.stats.isolated.includes('host:hk'))
+  assert.ok(graph.nodes.some(n => n.id === 'host:relayB'), 'a machine that answered is in the fleet')
+  assert.ok(!graph.stats.isolated.includes('host:relayB'))
   // dev answers nothing and nothing depends on it: it is a record, not a machine
   assert.ok(!graph.stats.isolated.includes('host:dev'))
   assert.ok(!graph.nodes.some(n => n.id === 'host:dev'), 'a record with no relations gets no node')
@@ -155,12 +155,12 @@ test('a machine in the fleet is never listed as an orphan', () => {
 
 test('reachability is an attribute, not a dependency edge', () => {
   const graph = buildGraph(fixture({ reachability: [
-    { alias: 'hk', host: '198.51.100.14', port: 22, reachable: true },
+    { alias: 'relayB', host: '198.51.100.14', port: 22, reachable: true },
     { alias: 'dev', host: '10.0.0.9', port: 22, reachable: false },
   ] }))
   assert.equal(graph.edges.filter(e => e.type === 'can_reach').length, 0)
   const local = graph.nodes.find(n => n.id === 'host:laptop')
-  assert.deepEqual(local.attrs.reachableHosts, ['hk'])
+  assert.deepEqual(local.attrs.reachableHosts, ['relayB'])
   // the record that never answered is named here and nowhere else
   assert.deepEqual(local.attrs.ignoredHosts, ['dev'])
   assert.equal(local.attrs.unreachableHosts, undefined, 'a leftover is not an outage')
@@ -170,22 +170,22 @@ test('a host list full of old records produces a fleet, not a graveyard', () => 
   // The real ~/.ssh/config keeps every machine ever written down. Materialising
   // all of them made a fleet of six look like twenty, and every record that had
   // stopped answering became a grey dot reported as a fault.
-  const dead = ['main', 'storage', '8core', 'dev', 'us', 'hindsight', 'display', 'display-new', 'ali112', 'win']
+  const dead = ['oldA', 'oldB', 'buildHost', 'oldC', 'oldD', 'notesKb', 'oldE', 'oldF', 'relayOld', 'oldG']
   const reachability = [
-    { alias: 'hk', host: '198.51.100.14', port: 22, reachable: true },
-    { alias: 'ali245', host: '198.51.100.13', port: 22, reachable: true },
-    { alias: 'jdcloud', host: '203.0.113.12', port: 22, reachable: true },
-    { alias: 'phone', host: '192.168.0.109', port: 8022, reachable: true },
-    { alias: 'lan105', host: '192.168.0.105', port: 22, reachable: true },
-    { alias: 'desktop', host: '192.168.0.104', port: 22, reachable: false, intermittent: true, fromProfile: true },
+    { alias: 'relayB', host: '198.51.100.14', port: 22, reachable: true },
+    { alias: 'relayA', host: '198.51.100.13', port: 22, reachable: true },
+    { alias: 'vmB', host: '203.0.113.12', port: 22, reachable: true },
+    { alias: 'phone', host: '192.0.2.13', port: 8022, reachable: true },
+    { alias: 'laptopA', host: '192.0.2.12', port: 22, reachable: true },
+    { alias: 'desktop', host: '192.0.2.11', port: 22, reachable: false, intermittent: true, fromProfile: true },
     ...dead.map((alias, i) => ({ alias, host: `10.0.0.${i + 1}`, port: 22, reachable: false })),
   ]
   const state = fixture({ reachability })
-  state.host.ips = ['192.168.0.105', '172.17.0.1']
+  state.host.ips = ['192.0.2.12', '172.17.0.1']
 
   const graph = buildGraph(state)
   const hosts = graph.nodes.filter(n => n.type === 'host').map(n => n.name).sort()
-  assert.deepEqual(hosts, ['ali245', 'desktop', 'hk', 'jdcloud', 'laptop', 'phone'])
+  assert.deepEqual(hosts, ['desktop', 'laptop', 'phone', 'relayA', 'relayB', 'vmB'])
   assert.equal(graph.stats.hosts, 6, 'five servers plus the machine running the scan')
   assert.deepEqual(graph.stats.offline, [], 'no leftover is counted as an outage')
   assert.deepEqual(graph.stats.intermittentOffline, ['desktop'])
@@ -193,37 +193,37 @@ test('a host list full of old records produces a fleet, not a graveyard', () => 
   const local = graph.nodes.find(n => n.id === 'host:laptop')
   assert.deepEqual(local.attrs.ignoredHosts.slice().sort(), dead.slice().sort())
   // this machine's own ssh alias is this machine, not a sixth server
-  assert.ok(local.attrs.sshAliases.includes('lan105'))
-  assert.ok(!graph.nodes.some(n => n.id === 'host:lan105'))
+  assert.ok(local.attrs.sshAliases.includes('laptopA'))
+  assert.ok(!graph.nodes.some(n => n.id === 'host:laptopA'))
 })
 
 test('a dead record that something depends on still gets a node', () => {
   // A dependency is what makes a machine real, not an entry in the list. A
   // tunnel that dials a relay has to be able to say so even while it is down.
   const state = fixture({
-    reachability: [{ alias: 'hk', host: '198.51.100.14', port: 22, reachable: false }],
-    sshHosts: [{ alias: 'hk', hostname: '198.51.100.14', port: 22 }],
+    reachability: [{ alias: 'relayB', host: '198.51.100.14', port: 22, reachable: false }],
+    sshHosts: [{ alias: 'relayB', hostname: '198.51.100.14', port: 22 }],
     tunnels: [{
       id: 'tunnel:laptop/frpc#dsh', name: 'dsh', type: 'tcp', localIP: '127.0.0.1', localPort: 3081,
       remotePort: 18646, serverAddr: '198.51.100.14', serverPort: 48656, source: '/home/user/frpc.toml',
     }],
   })
   const graph = buildGraph(state)
-  const hk = graph.nodes.find(n => n.id === 'host:hk')
-  assert.ok(hk, 'the relay the tunnel dials is a real dependency')
-  assert.equal(hk.attrs.status, 'unreachable', 'and its silence is stated, not hidden')
-  assert.ok(edge(graph, 'tunnel:laptop/frpc#dsh', 'host:hk', 'tunnels_via'))
-  assert.deepEqual(graph.stats.offline, ['hk'], 'a machine in the graph that is down is still an outage')
+  const relayB = graph.nodes.find(n => n.id === 'host:relayB')
+  assert.ok(relayB, 'the relay the tunnel dials is a real dependency')
+  assert.equal(relayB.attrs.status, 'unreachable', 'and its silence is stated, not hidden')
+  assert.ok(edge(graph, 'tunnel:laptop/frpc#dsh', 'host:relayB', 'tunnels_via'))
+  assert.deepEqual(graph.stats.offline, ['relayB'], 'a machine in the graph that is down is still an outage')
 })
 
 test('declared entities and edges are merged on top of the scan', () => {
   const declared = {
-    entities: [{ id: 'relay:hk', type: 'relay', name: 'hk 中转站', attrs: { port: 51829 } }],
-    edges: [{ from: 'agent:laptop/dsh', to: 'relay:hk', type: 'depends_on', note: '手动确认过' }],
+    entities: [{ id: 'relay:relayB', type: 'relay', name: 'relayB 中转站', attrs: { port: 51829 } }],
+    edges: [{ from: 'agent:laptop/dsh', to: 'relay:relayB', type: 'depends_on', note: '手动确认过' }],
   }
   const graph = buildGraph(fixture(), declared)
-  assert.ok(ids(graph).includes('relay:hk'))
-  const e = edge(graph, 'agent:laptop/dsh', 'relay:hk', 'depends_on')
+  assert.ok(ids(graph).includes('relay:relayB'))
+  const e = edge(graph, 'agent:laptop/dsh', 'relay:relayB', 'depends_on')
   assert.ok(e)
   assert.equal(e.hard, true, 'a human declaration is a fact, not a guess')
   assert.ok(e.evidence.includes('人工声明'))

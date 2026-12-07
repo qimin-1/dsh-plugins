@@ -21,14 +21,17 @@ export function buildSkeletonBlock(store, config = {}) {
     : ''
   return [
     '',
-    '【Perception records】(a hierarchical map of everything worth knowing about this user\'s environment - titles only, refreshed every round)',
+    '【Perception records】(a hierarchical map of everything worth knowing about this user\'s world - machines, services, projects, apps, files, people - titles only, refreshed every round)',
     skeleton.text,
     pointer +
       'Details live behind each id: perception(action=read, id=N). ' +
       'Keep the map growing and accurate with the perception tool - add what you learn, update what changed, ' +
       'delete what no longer holds (a delete moves the subtree to the archive, from where it can be restored at any time; ' +
       'correcting the map never loses anything). ' +
-      'Write every title and content in English; proper nouns (app names, places, people, document titles) stay as they are.',
+      'File by the three questions in the standard; its domain hints are scaffolding, not a closed set, and older layouts stay valid where they are. ' +
+      'The standard\'s appendix examples are illustrations, not observations - never create a node just because an example shows one. ' +
+      'Never write credential values into a node - record where they live. ' +
+      'Write every title and content in English; proper nouns (host names, app names, places, people, document titles) stay as they are.',
     '',
   ].join('\n')
 }

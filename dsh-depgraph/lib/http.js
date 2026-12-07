@@ -9,6 +9,7 @@ import { simulate, CHANGE_OPS } from './simulate.js'
 import { gateChange, freshness } from './gate.js'
 import { buildOverview } from './overview.js'
 import { looksSecret } from './collect.js'
+import { readButler } from './butler.js'
 
 const DECLARED_TYPES = new Set(['host', 'service', 'port', 'tunnel', 'relay', 'domain', 'cert', 'endpoint', 'agent', 'keyref', 'note'])
 
@@ -77,10 +78,26 @@ async function readJson(request) {
 export function registerDepgraphRoutes(ctx, service, config = {}) {
   const register = (route) => {
     ctx.effect(() => {
-      const pending = ctx.connection.fetch.register(route)
+      let pending
+      try {
+        pending = ctx.connection.fetch.register(route)
+      } catch (error) {
+        // Another depgraph load in this process already owns this exact route on the shared connection
+        // (e.g. a worker preset alongside the profile plugin). The tools still work; skip the duplicate route.
+        if (String(error?.message ?? error).includes('already registered')) return () => {}
+        throw error
+      }
       return () => { void Promise.resolve(pending).then(dispose => dispose()).catch(() => {}) }
     }, `dsh-depgraph: route ${route.path}`)
   }
+
+  // The proactive butler's tickets/reports, read from the Super-agent store (read-only file IPC).
+  register({
+    path: '/api/depgraph/butler',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async () => json({ ok: true, ...readButler(config.butler?.db || undefined), panelUrl: config.butler?.panelUrl || '' }),
+  })
 
   register({
     path: '/api/depgraph/graph',
@@ -121,6 +138,8 @@ export function registerDepgraphRoutes(ctx, service, config = {}) {
         diff: result.diff,
         audit: result.audit || null,
         validation: result.validation || null,
+        revision: result.revision,
+        events: result.events || null,
         decisions: { conventions: service.store.conventions(), suspended: service.store.suspended(), nodes: service.store.decisionNodes() },
         meta: service.store.meta(),
       })
@@ -238,6 +257,32 @@ export function registerDepgraphRoutes(ctx, service, config = {}) {
   })
 
   register({
+    path: '/api/depgraph/events',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      const url = new URL(request.url)
+      const filter = {
+        type: url.searchParams.get('type') || '',
+        severity: url.searchParams.get('severity') || '',
+        node: url.searchParams.get('node') || '',
+        since: url.searchParams.get('since') || '',
+        limit: url.searchParams.get('limit') || '',
+      }
+      const list = service.events(filter)
+      const summary = service.eventSummary()
+      return json({
+        ok: true,
+        revision: summary.revision,
+        counts: { critical: summary.critical, warning: summary.warning, info: summary.info, total: summary.total },
+        shown: list.length,
+        events: list,
+        mode: 'observe',
+      })
+    },
+  })
+
+  register({
     path: '/api/depgraph/gate',
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
@@ -333,6 +378,7 @@ export function registerDepgraphRoutes(ctx, service, config = {}) {
       stats: service.store.stats(),
       meta: service.store.meta(),
       freshness: freshness(service.store.meta().lastScanAt),
+      events: service.eventSummary(),
       conventions: { active: service.store.conventions().length, suspended: service.store.suspended().length },
       config: {
         scanEveryHours: config.scanEveryHours || 0,

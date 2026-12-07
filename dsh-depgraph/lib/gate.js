@@ -88,7 +88,7 @@ function verdictOf(findings) {
  * warn findings so the gate is the single place the prompt and the page ask
  * "is anything wrong right now".
  */
-export function auditGraph(graph, delta = null, config = {}) {
+export function auditGraph(graph, delta = null, config = {}, declared = null) {
   const cfg = gateOptions(config)
   const findings = []
   if (!cfg.enabled || !graph) {
@@ -117,6 +117,23 @@ export function auditGraph(graph, delta = null, config = {}) {
     if (!ids.has(e.from) || !ids.has(e.to)) {
       findings.push(finding('warn', 'dangling-ref', `声明的关系 ${e.from} → ${e.to} 指向不存在的实体`, e.from))
     }
+  }
+
+  // 2b. dangling DECLARED references, checked at the source. buildGraph's
+  // addEdge drops a declared edge whose endpoint is not a node, so such an edge
+  // never reaches graph.edges and the loop above cannot see it in the real
+  // pipeline (it only fired in a test that pushed a dangling edge by hand). The
+  // declared layer is where a hand-written reference to a missing entity lives;
+  // check it directly so the rule — and the dangling_ref event — is actually
+  // reachable. Dedup against any identical finding already raised above.
+  const seenDangling = new Set(findings.filter(f => f.rule === 'dangling-ref').map(f => f.message))
+  for (const e of declared?.edges || []) {
+    if (!e?.from || !e?.to) continue
+    if (ids.has(e.from) && ids.has(e.to)) continue
+    const message = `声明的关系 ${e.from} → ${e.to} 指向不存在的实体`
+    if (seenDangling.has(message)) continue
+    seenDangling.add(message)
+    findings.push(finding('warn', 'dangling-ref', message, e.from))
   }
 
   // 3. port conflicts on one host: a port NODE cannot duplicate (its id encodes
@@ -234,6 +251,7 @@ export function gateChange(graph, changes, options = {}) {
     stale: fresh.stale,
     graphAgeMs: fresh.ageMs,
     freshness: fresh,
+    touches: result.touches,
     rehearsal: { applied: result.applied.map(a => a.note), rejected: result.rejected },
   }
 }

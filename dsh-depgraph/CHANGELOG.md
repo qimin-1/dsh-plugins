@@ -1,12 +1,66 @@
 # Changelog
 
+## 1.11.3 — 2026-11-27
+
+**按主机覆盖扫描身份，让「以普通用户能登、但看不到 root 进程」的机器也能扫出内部。** laptopA（Linux）日常用普通用户登录且 sudo 要密码，`ss -p`/unit 归属读不到 → 端口有、服务节点派生不出来（服务数为 0）。新增 `remoteScan.overrides: { <alias>: { user, identityFile } }`：只给扫描器的 ssh argv 追加 `-l/-i`，日常别名与配置不变；user/identityFile 均做格式校验，`execFile` 保持 argv 不经过 shell。`remoteArgs()` 导出以便单测（不启动 ssh）。**305 → 306（+1，0 失败）**：默认不加 `-l`、覆盖值进 argv 且 alias 不变、恶意 user/换行路径被丢弃。部署侧同时在 hostA 更新了 relayB/laptopA 的 known_hosts 旧指纹（两台均为已知合法换钥：relayB 系统更新重生成、laptopA 重装 Linux）。
+
+## 1.11.2 — 2026-11-27
+
+**显式 `nginxDirs` 不再被路径白名单静默丢弃。** 1.11.1 修了空数组回落，但 `safePath` 仍只允许固定的只读根：运维把 `nginxDirs` 指到别处（或按主机覆盖扫描目录）时，路径检查返回 null，nginx vhost 再次静默消失。修复：`safePath` / `readText` / `nginxFiles` 接受 `extraRoots`（默认就是调用方给的 `nginxDirs`），显式配置的目录既参与扫描也参与白名单；`collectDomains` / `collectNginxProxies` 两处调用点统一传入。回归覆盖显式目录可读、越界路径仍被拒。
+
+## 1.11.1 — 2026-11-23
+
+**修 nginxDirs 空数组吞掉默认值（管家自主诊断发现的真实漂移根因）**。`nginxDirs: []`（schema 默认）是 truthy，`this.config.nginxDirs || undefined`（service.js）与 `options.nginxDirs || NGINX_DIRS`（collect.js）两处 `||` 兜底永不触发 → nginx sites-enabled/conf.d 从不被收集 → 扫描静默丢失 nginx→后端边（真机 5 条，proxies 8→2）。修法：新增导出 `nginxDirsOrDefault(dirs)`（空/缺省→NGINX_DIRS，非空原样），scanLocal 的 collectDomains/collectNginxProxies 两调用点统一走它；service.js 传参改 `?.length ? … : undefined`。**302 → 305（+3 回归，0 失败）**：空数组回退单测、空与缺省收集等价、自定义目录仍收集。发现路径：合并后首条真实 config_drift 事件 → 管家自主接单 → worker 只读诊断（未扫描未变更）定位到两处守卫。
+
+## 1.11.0 — 2026-11-23
+
+**管家 feed（把 Super-agent 主动 bot 的工单/报告 surfaced 进 depgraph 面板）**。新增 `lib/butler.js`：只读打开 Super-agent orchestrator 的 SQLite（`node:sqlite`，跨 profile 文件 IPC，无网络/无凭据），读 ticket/decision 表；缺失/被写锁时降级 `available:false` 不抛。新增路由 `/api/depgraph/butler` + 3D 页「管家」面板（工单列表 open 优先、报告展开、"跟管家对话"入口跳 Super-agent 主 Session）。配置 `butler:{db,panelUrl}`。**299 → 302（+3，0 失败）**，新增 `test/butler.test.mjs`。对话本体仍在 Super-agent 面板主 Session（router/worker 是真聊天 agent）；本面板只读同步其工单/报告。
+
+## 1.10.1 — 2026-11-23
+
+**路由注册幂等（供 Super-agent 管家把 depgraph 工具装进 worker preset）**。把 depgraph 插件加载进 Super-agent 的执行器 worker preset 后，同一进程里 profile 级与 worker 级两个实例共享一条 `ctx.connection`，第二次注册 `/api/depgraph/*` exact Fetch 路由时宿主抛 `already registered`，worker 会话整个加载失败。`registerDepgraphRoutes` 的注册助手改为：捕获「already registered」即跳过该路由（工具仍可用，路由由首个实例持有），其它注册错误照常抛出。**297 → 299（+2，0 失败）**，新增 `test/http.test.mjs`（共享 connection 重复注册不抛 / 非重复错误仍传播）。
+
+> 配套（Super-agent 侧，独立原型 fork）：新增 Depgraph Source 读 `events.jsonl` 文件 IPC、本地模式（无 GitHub 账号）启动、worker preset 接 depgraph 工具并配权威 sshConfig + 禁自动扫描，避免 worker 用默认 `~/.ssh/config` 重扫污染共享图谱。
+
+## 1.10.0 — 2026-11-23
+
+第三份方案文档《Super-agent 与依赖沙盒结合·自动化私人管家》把 depgraph 定位成「现实底座」，上层由 Super-agent 编排、独立执行器落地。对照实际情况：depgraph 1.9.0 已覆盖文档 §7.2 现实模型的全部职责；Super-agent 原型本地与笔记本都没有（GitHub 账号封禁 + 服务器连不上 GitHub），统一执行器涉及自动写入属安全红线。因此这一版**只做文档 §8.2 自己建议的「补缺失的结构化字段」**——把 depgraph 变成可被上层管家调用的契约底座，不重写图谱、不引入任何自动执行。**263 → 297（+34，0 失败）**。
+
+> 真机自验证抓到两个缺陷并已根治（各配回归）：
+> ① **procs 噪声**：`procs`（服务进程数量计数）随 worker 正常起落波动，却不在 `VOLATILE_ATTRS` 里，导致每次扫描都给某个服务发一条「procs 变了」的 entity_changed 事件——正是 diff 要避免的「狼来了」。把 `procs` 加入易变属性集，diff 与事件都不再为它喊变化。配 2 条回归（procs 波动无事件 / 真实端口变更仍有事件）。
+> ② **dangling-ref 死规则**：`buildGraph` 的 `addEdge` 会丢弃端点不存在的边，所以手写声明的悬空边在建图时就被丢掉，audit 的 dangling-ref（扫 `graph.edges`）在真实链路里**永远不触发**——旧单测之所以绿，是因为它手工把悬空边塞进 `graph.edges` 绕过了建图。这也使本版 `dangling_ref` 事件类型不可达。改为 `auditGraph(graph, delta, config, declared)` 直接检查**声明层**的边（悬空引用真正所在），service 传入 declared。配 3 条走真实 buildGraph 链路的回归。
+
+**新增：事件源契约层（Depgraph Source，§9.1）**
+
+- `lib/events.js`：把每次扫描已经证明的变化（diff + 确定性审计 + 新鲜度）派生成**结构化、幂等**的事件流。每条事件带 `event_id / event_type / logical_node_id / graph_revision / observed_at / severity / evidence / recommended_action / source`。12 种事件类型（证书临期、悬空引用、端口冲突、硬关系断裂、配置漂移、图谱偏旧、扫描失败、实体新增/消失/变更、关系新增/断开）。
+- 幂等：`event_id = hash(来源|逻辑节点|类型|变化摘要)`，同一条件重复扫描不产生重复事件；`events.jsonl` 按 id 去重、容量上限（默认 2000，可配 `events.cap`）、原子写、坏行跳过。
+- 原生事件 seam：每条新事件 `ctx.emit('depgraph/event', e)`（官方教程 ch.4），未来编排桥接插件可进程内 `ctx.on` 订阅，无需轮询。
+- 工具第 11 个动作 `events`（按 `event_type/severity/node/since/limit` 过滤）+ 路由 `/api/depgraph/events` + 3D 页「事件」面板（observe 模式，严重度筛选 / 证据展开）。
+- **observe 模式**：事件是供上层转工单的候选，插件绝不据此自动执行。
+
+**新增：graph_revision（§9.1/§9.3）**
+
+- `graphRevision(graph)`：节点 `id|type` + 边 `from|type|to|hard` 的内容哈希（16 hex），排除易变属性（uptime/pid/剩余天数）——结构不变则 revision 不变，现实漂移即变更。进 graph/meta 与 scan/diff/impact/plan/gate/query/events 所有返回，供上层把 Mandate 绑定到具体快照。
+
+**新增：资源触集 touches（§9.5）**
+
+- plan/gate 返回 `touches {writes, reads}`：writes＝直接改动的逻辑节点 id，reads＝需复验的下游节点 id——未来执行器据此计算资源锁键（写集相交的任务串行，只读诊断可并行）。
+
+**安全 / 工程**
+
+- 证据脱敏纵深防御：`safeEvidence` 逐词遮蔽句中嵌入的密钥（整串 `looksSecret` 会漏掉嵌在中文句子里的 key），配回归。
+- 提示词状态块加事件源概要 + revision；顶栏显示 rev 短码；事件按钮带严重+警告徽标。
+- 纯函数派生 + 显式调用点（scan 完成时 `recordEvents`），不靠时序；各事实独立上报（防御模式文档）。
+
+**仍属非目标（越界 / 高风险，独立项目）**：Super-agent 编排主干（Source/Trigger/Ticket/Mandate/Worker，需独立仓库与外部依赖）、统一执行器与自动写入（删除/破坏性操作需人工确认的红线，文档自己也说独立插件）、laya 升级为自治裁决（违背「确定性闸门不含概率」）、节点资源锁的*强制执行*（depgraph 只暴露触集，锁由执行器实施）。
+
 ## 1.9.0 — 2026-11-22
 
 1.8.0 修的是缺陷；这一版做**实质设计补强**。重读两份优化方案文档后，把其中**能落地、可自验证、契合插件边界**的部分挑出来实现，而不是停在 bug 层。共六组后端能力 + 三组前端可视化，全部纯函数化并配单测（**235 → 263，+28，0 失败**）。插件「只建议不执行」的安全边界保持不变。
 
 > 真机自验证抓到两个本版引入的回归并已根治：
 > ① S1 起初直接复用 collect.js 的 `looksSecret`，其 key 字符集含 `.` 与 `/`，把真机上 52 个合法长域名 / 服务名 / 配置路径误判成密钥并掩码、审计刷出 52 条假拦截。改为**凭据专用判定** `looksLikeCredential`：已知 key 前缀，或不透明 token（≥28 位 base64url 字符、**无点无斜杠**、字母数字混合）——域名有点、路径有斜杠，皆排除。配 4 条回归。
-> ② F3 `buildOverview` 按主机名归桶，但叶节点 `host` 存的是主机 **id**（`host:ali245`），主机节点名是 `ali245` → 每台主机裂成「一大叶桶 + 一小主机桶」两个节点。改为 name/id 双键归一到同一桶。配 1 条回归。重扫后概览正确合并。
+> ② F3 `buildOverview` 按主机名归桶，但叶节点 `host` 存的是主机 **id**（`host:relayA`），主机节点名是 `relayA` → 每台主机裂成「一大叶桶 + 一小主机桶」两个节点。改为 name/id 双键归一到同一桶。配 1 条回归。重扫后概览正确合并。
 
 **交付后复查（用户令「再重新检查、再对照文档」）**：重读 v1/v2 全文 + 官方教程逐条对照，五维体检（前端/后端/集成/逻辑/安全）+ 新代码逻辑复审，**未发现新逻辑缺陷**。补齐一处文档强制细节：I1 每步 `verify` 原只到「状态」层，现按 §9.4.4 / v2 §12.2 结构化为**状态 / 链路 / 目标**三层（只验状态就报成功正是文档警告的自欺），+1 回归。**对照结论（诚实列出部分/非目标）**：最小必要变更集（需目标规格）、逐层点击下钻（现为全局概览/全量切换）、风险语义边（主备/冗余/共享放大）、限定域授权、执行器/限时凭据/A0–A4、目标规划器——均超出插件边界或需更大设计，保持非目标；**环境漂移触发惯例降级**（v2 §13.4）暂只做「结果降级」，漂移自动降级会踩文档自己警告的「误报烦死人然后被关掉」陷阱，留待带用户-facing 复核提示的更大特性；F1 标记的是**事后审计**节点事件，事前被拦截改动的节点标记需持久化 gate 裁决（部分）。
 
@@ -314,7 +368,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 - 插件只读这三个文件（`READ_ROOTS` 里加 `/var/lib/depgraph`），把 pid / 进程名 / 单元补给普通扫描已经找到的端口；`agents.json` 让 `/root/.codex`、`/root/.config/opencode`、`/root/.codebuddy`、`/root/.hermes` 里那些读不到的配置终于带上接入点，节点上标 `via: root 快照` 说明这条事实从哪来。
 - 没有快照、快照超过 1 小时、目录不可读，三种情况都只是「按原来的方式扫」，不会失败；超过 15 分钟会记一条告警，因为 pid 可能已经换人。
 
-顺带删掉了笔记本上那套没人用的本地中转站（`new-api` 51829 + `newapi-proxy` 49823）：压缩备份 80MB 到机械硬盘 `lan105-newapi-retired-20261029/relay.tgz` 后，两个单元与 420MB 数据一起删除，图上那两个「装着没开」的灰点也随之消失。
+顺带删掉了笔记本上那套没人用的本地中转站（`new-api` 51829 + `newapi-proxy` 49823）：压缩备份 80MB 到机械硬盘 `laptopA-newapi-retired-20261029/relay.tgz` 后，两个单元与 420MB 数据一起删除，图上那两个「装着没开」的灰点也随之消失。
 
 单测 **115 / 115**（新增 4 条：`ss` 行解析、端口归属合并、无/过期快照只退回不报错、快照智能体带上绑定）。
 
@@ -324,7 +378,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 
 ### 根因：本机扫描是无权限用户，远端扫描是 root
 
-远端那条路一直很完整：ssh 以 root 登录，`/proc/<pid>/fd` 可读，所以端口能落到单元，`/etc/systemd/system/*.service` 的真文件也一并回传。本地这条路跑在 `linyuan` 身份下：
+远端那条路一直很完整：ssh 以 root 登录，`/proc/<pid>/fd` 可读，所以端口能落到单元，`/etc/systemd/system/*.service` 的真文件也一并回传。本地这条路跑在 `user` 身份下：
 
 - root 进程的 fd 表读不到 → 每个 root 监听端口只剩「有个东西在听」，没有属主、没有单元；
 - 于是**服务节点只来自「看得见属主的 socket」**，本机 44 个单元里只有 5 个变成节点；
@@ -372,7 +426,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 
 ### 本机自己的别名不再长成双胞胎
 
-`lan105`（→ `192.168.0.105`）以前会在本机节点旁边再建一个 `host:lan105`：一条边都没有，却是一个独立的点。现在本机的主机名、别名与所有本机 ip 一起构成 `selfAddrs`，别名并进本机节点的 `sshAliases`，指向它的边也落在本机节点上（以前一条指向 `192.168.0.105:3081` 的 url 会连到那个副本上）。
+`laptopA`（→ `192.0.2.12`）以前会在本机节点旁边再建一个 `host:laptopA`：一条边都没有，却是一个独立的点。现在本机的主机名、别名与所有本机 ip 一起构成 `selfAddrs`，别名并进本机节点的 `sshAliases`，指向它的边也落在本机节点上（以前一条指向 `192.0.2.12:3081` 的 url 会连到那个副本上）。
 
 ### 计数跟着图走
 
@@ -381,7 +435,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 ### 验证
 
 - 单测 **105 / 105**（新增 3 条：15 条清单产出 6 台机器的机群、本机别名并入本机节点、死记录被依赖时仍入图；改写 2 条把旧结论钉死的用例）。
-- 真机：拿笔记本上一次的 `state.json` 离线重算，节点 134 → **123**，边 **173 → 173**（少的 11 个节点是 10 条旧记录 + `host:lan105`，**零条边丢失、零条边新增**）；主机节点 17 → **6**：`hk` / `ali245` / `某云主机` / `phone` / `desktop` / 本机。
+- 真机：拿笔记本上一次的 `state.json` 离线重算，节点 134 → **123**，边 **173 → 173**（少的 11 个节点是 10 条旧记录 + `host:laptopA`，**零条边丢失、零条边新增**）；主机节点 17 → **6**：`relayB` / `relayA` / `某云主机` / `phone` / `desktop` / 本机。
 - 部署后强制重扫，面板与提示词同步为 6 台。
 
 ## 1.1.3 — 2026-10-29
@@ -449,7 +503,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 ### 主机清单由谁决定
 
 - 新增 `sshConfig` 配置项（`lib/collect.js` 的 `pickSshConfig`）。留空仍是 `~/.ssh/config`；填绝对路径就用你那份权威清单。**同一个值同时决定「哪些主机进图」和「`ssh -F` 读哪份」** —— 两处不一致时，图谱会拿着 A 的主机名单去用 B 的连接方式，排查起来像撞鬼。
-- 1.1.0 只有 `remoteOptions()` 认这个值，`scanLocal()` 仍硬编码 `path.join(HOME, '.ssh', 'config')`。真机验证时才暴露：运维目录里那份清单 15 台，`~/.ssh/config` 只有 11 台且少了 frp 中转 `ali245` —— 于是中转站永远只能当一个 `external` 节点，`hk` / `ali112` / `phone` 根本不会出现。
+- 1.1.0 只有 `remoteOptions()` 认这个值，`scanLocal()` 仍硬编码 `path.join(HOME, '.ssh', 'config')`。真机验证时才暴露：运维目录里那份清单 15 台，`~/.ssh/config` 只有 11 台且少了 frp 中转 `relayA` —— 于是中转站永远只能当一个 `external` 节点，`relayB` / `relayOld` / `phone` 根本不会出现。
 - 指定的路径读不到**进 `warnings`**（`ssh config: …`）而不是静默变成空清单：一份空清单和一份读不到的清单在 UI 上长得一模一样，而后者是配置错误。
 
 ### 扫描预算先给活着的机器
@@ -465,9 +519,9 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 ### 验证
 
 - `npm test`：**91 / 91 通过**（新增 4 条：显式清单优先且不可读会报错、指向自己的记录被跳过、名额优先给能连上的机器、主机汇总按可达性而不是按扫描报告计数），本地与笔记本各跑一遍。
-- 笔记本真机（清单指向 `~/桌面/yaos/config`）：**15 台主机被发现，5 台可达（某云主机 / lan105 / ali245 / hk / phone），4 台真扫**（某云主机 33 条事实 / ali245 49 条 / hk 31 条 / phone 0 条），`lan105` 被本机规则跳过，`warnings` 为空。
-- 图谱从 71 实体 / 107 关系长到 **100 实体 / 165 关系（硬 162 / 推断 3）**，16 台主机；12 条 `tunnels_via` 全部落到真实的 `ali245` 节点上（1.1.0 时它们指向一个 external IP 节点）；`isolated` 0 项；那条真实断链仍在（`隧道 newapi-nb → 127.0.0.1:49823`，本机确实没有进程在听）。
-- 空跑核对：`main` / `display` / `us` / `ali112` 连不上不是探针的锅 —— 从笔记本和 Windows 台式机两边用 `/dev/tcp` 独立复测，四个端口都是 closed。
+- 真机验证（清单指向 `~/.ssh/config`）：**15 台主机被发现，5 台可达（一台云主机 / laptopA / relayA / relayB / phone），4 台真扫**（云主机 33 条事实 / relayA 49 条 / relayB 31 条 / phone 0 条），`laptopA` 被本机规则跳过，`warnings` 为空。
+- 图谱从 71 实体 / 107 关系长到 **100 实体 / 165 关系（硬 162 / 推断 3）**，16 台主机；12 条 `tunnels_via` 全部落到真实的 `relayA` 节点上（1.1.0 时它们指向一个 external IP 节点）；`isolated` 0 项；那条真实断链仍在（`隧道 newapi-nb → 127.0.0.1:49823`，本机确实没有进程在听）。
+- 空跑核对：`main` / `display` / `us` / `relayOld` 连不上不是探针的锅 —— 从笔记本和 Windows 台式机两边用 `/dev/tcp` 独立复测，四个端口都是 closed。
 
 ### 已知边界
 
@@ -505,7 +559,7 @@ tool+child:  success=true asked=false questions=3   ← 子 agent 把题交回
 - **声明**（`DeclaredEditor`）：`declared.json` 的表单版，实体/关系两个页签，下拉从图里的实体 id 选（刚输入还没保存的实体也在列表里，名字取自表单本身），保存后立刻重建图谱并重读。
 - **预演**（`PlanPanel`）：选改法 + 对象 → 范围预测；受影响项可点，点了关面板并选中该节点；每条硬影响后面直接跟动作（「服务要重启 / 重新部署」）。
 - 两个面板都是底部抽屉（≤820px），字段在手机上各自带小标题 —— 桌面用表头，手机用字段名，一套 DOM 两种布局。
-- 预演的对象下拉用中文类型名（`lan105 · 设备`），不再是 `lan105 · host`。
+- 预演的对象下拉用中文类型名（`laptopA · 设备`），不再是 `laptopA · host`。
 
 ### 语义修正（又一次在真实数据上抓到的）
 

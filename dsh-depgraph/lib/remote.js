@@ -75,6 +75,33 @@ function clamp(n, lo, hi) {
 }
 
 /**
+ * The argv for one remote scan. Exported so the argument contract (including
+ * per-host scan identity) is testable without running ssh.
+ */
+export function remoteArgs(alias, options = {}) {
+  const args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new']
+  if (options.sshConfig) args.push('-F', options.sshConfig)
+  // Per-host scan identity. A host can be perfectly reachable as an ordinary
+  // user while `ss -p` / unit ownership needs root; overriding the login for
+  // the scan keeps the operator's normal alias untouched. Values are validated
+  // rather than trusted, and execFile keeps them as argv (no shell).
+  const override = options.overrides && typeof options.overrides === 'object'
+    ? options.overrides[alias]
+    : null
+  if (override && typeof override === 'object') {
+    if (typeof override.user === 'string' && /^[A-Za-z_][A-Za-z0-9_-]{0,31}$/.test(override.user)) {
+      args.push('-l', override.user)
+    }
+    if (typeof override.identityFile === 'string' && override.identityFile && !/[\r\n\0]/.test(override.identityFile)) {
+      args.push('-i', override.identityFile)
+    }
+  }
+  args.push('-o', `ConnectTimeout=${clamp(options.connectTimeout, 3, 30)}`)
+  args.push(alias, REMOTE_PROGRAM)
+  return args
+}
+
+/**
  * Run the fixed program on one host. Never throws: a failure is data.
  *
  * @returns {Promise<{ok:boolean, alias:string, stdout?:string, reason?:string, detail?:string, durationMs:number}>}
@@ -86,10 +113,7 @@ export function fetchRemoteFacts(alias, options = {}) {
       resolve({ ok: false, alias: String(alias || ''), reason: 'bad-alias', detail: '主机别名不合法', durationMs: 0 })
       return
     }
-    const args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new']
-    if (options.sshConfig) args.push('-F', options.sshConfig)
-    args.push('-o', `ConnectTimeout=${clamp(options.connectTimeout, 3, 30)}`)
-    args.push(alias, REMOTE_PROGRAM)
+    const args = remoteArgs(alias, options)
     execFile(
       options.sshBinary || 'ssh',
       args,

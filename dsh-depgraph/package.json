@@ -1,6 +1,6 @@
 {
   "name": "dsh-depgraph",
-  "version": "1.9.0",
+  "version": "1.11.3",
   "license": "MIT",
   "icon": "icon.svg",
   "description": "依赖沙盘：扫描本机与远程依赖图，3D 星场视图，改动前先算影响面",

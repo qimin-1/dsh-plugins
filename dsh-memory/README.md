@@ -75,9 +75,9 @@ why it learned it. `update` and `merge` both refuse this dimension and say so.
 
 The consolidator's entire output vocabulary is `add`, `update`, `merge`.
 `delete` is parsed and **dropped** — not coerced into something else, not
-silently ignored. The only path to removal is `memory action=remove`, and the
-tool description tells the model to use it only when you asked to forget
-something.
+silently ignored. The only path to removal is `memory action=remove`, and it
+**moves the entry to the recycle bin** with its flags and counters intact; only
+a person clicking 彻底删除 in the panel's bin erases anything.
 
 This is not a limitation to be lifted later. A language model reading a
 transcript is confidently wrong often enough that "it decided this was
@@ -162,10 +162,12 @@ The sweep runs every two minutes and on boot. It is what catches a restart, a
 machine that slept through its timer, and every conversation written before the
 plugin was installed. The panel's 补扫历史 button runs the same sweep on demand.
 
-The consolidator call reuses the model the product is configured to use, falling
-back in this order: an explicitly configured provider/model, then the route the
-last real turn used, then the user's own default model. An auxiliary call is not
-a place to invent a provider.
+The consolidator's model is resolved in this order: the provider/model chosen in
+the panel (written to `settings.json` beside the archive; the next run uses it,
+no restart), then an explicitly configured provider/model, then the route the last
+real turn used, then the user's own default model. The first two are deliberate
+choices; the rest are fallbacks. An auxiliary call is not a place to invent a
+provider.
 
 ## Install
 
@@ -198,9 +200,11 @@ and a `cordis.patch.yml` naming the package so its `engines` can be validated:
         reasoningEffort: ''       # '' = leave the route's own default
 ```
 
-Restart the web app. Nothing else to configure: with no `provider`/`model` set,
-the consolidator tries the route the last real turn used, then your configured
-default model, and only then asks the LLM registry.
+Restart the web app. With no `provider`/`model` set, the consolidator tries the
+route the last real turn used, then your configured default model, and only then
+asks the LLM registry. The panel header's 整理模型 button edits the same choice
+without touching this file: it lists the host's registered providers and models
+and saves to `settings.json`, which wins over the config above.
 
 `sweepMs` and `maxTokens` are worth one sentence each, because the defaults were
 taught by a real machine: the **sweep** catches restarts, sleep, and every
@@ -221,19 +225,25 @@ that samples freely is how a JSON answer comes back with prose around it.
 
 | action | what it does |
 |---|---|
-| `add` | record a durable fact; the store decides which dimension vocabulary applies |
-| `list` | entries, highest score first, with counts and budgets — **this counts as a recall** |
+| `add` | record a durable fact; refuses an exact duplicate (returns the existing entry) and refuses when the store is full, handing back low-score entries to relieve first |
+| `list` | entries, highest score first, with counts, per-store usage and budgets — **this counts as a recall** |
 | `search` | substring match, for checking one thing — also a recall |
 | `entities` | look up entity cards by name, by attribute value, or by type |
 | `update` | rewrite in place — refused for 纠正 |
 | `merge` | fold text into an entry — refused for 纠正 |
 | `pin` | keep it at the top of the block |
-| `remove` | delete for real; only when the user asked |
-| `stats` | store and entity counts, all four budgets, last consolidation |
+| `archive` | stop injecting an entry without deleting it (`archived:false` restores it) — the non-destructive way to relieve a full store |
+| `remove` | move to the recycle bin (restorable, keeps its id); only when the user asked |
+| `stats` | store and entity counts, per-store usage against all four budgets, last consolidation |
 
 The tool description tells the model not to add memories on its own initiative,
 because the background pass already does it and a second writer just
-duplicates.
+duplicates. Two guards back that up in code, not just prose: `add` will not
+create an exact duplicate within a store, and when a store already fills its
+injection budget it refuses the add and returns the lowest-score entries to
+archive, merge or remove first. Archiving is the pressure valve — the fact stays
+on disk and searchable, it simply stops riding in every request — so relieving
+pressure never requires destroying a memory.
 
 Recall accounting is deliberately split. Injection increments `exposures`, which
 appears in the panel and **does not affect ordering** — everything is injected, so
@@ -281,13 +291,29 @@ ones behind a confirmation. **A `纠正` entry has no edit button** — only a g
 "不可改写" — because the server refuses to rewrite it and a panel should not offer
 a button that must fail.
 
+Two more conveniences: **导入 / 导出** in the header write and read a single JSON
+backup (archived entries included; an import merges by store+content and skips
+duplicates rather than overwriting), and with 含已归档 switched on the archived
+rows get checkboxes plus a batch bar (全选归档 / 恢复选中 / 删除选中). A ★ 只看置顶
+toggle narrows the list, and completed actions answer with one short toast line.
+
+**注入预览** is read-only: it shows the exact block the next request carries,
+per-store tokens and included/total counts, how many entries the budget cut, and
+four self-checks (duplicates, too-short entries, over-budget stores, consolidation
+failures). It does not call the model and does not touch exposure counters — a
+visit to the preview must not reorder the archive. **回收站** lists every entry and
+entity card moved out of the archive and offers 恢复 (same id) or 彻底删除;
+清空回收站 is the only bulk erase. `remove` moves into this bin — that is what makes
+"delete" safe to offer at all.
+
 Every mutation goes through the same `MemoryStore` methods the `memory` tool
 uses, so the two write paths cannot drift apart.
 
 ## Routes
 
-Eleven: `GET /api/memory/{entries,status,entities}`,
-`POST /api/memory/{create,update,merge,remove,consolidate,sweep,entity/update,entity/remove}`.
+Seventeen: `GET /api/memory/{entries,status,entities,models,preview,export}`,
+`GET|POST /api/memory/{settings,trash}`, and
+`POST /api/memory/{create,update,merge,remove,consolidate,sweep,entity/update,entity/remove,import}`.
 
 Registration is **per-connection and idempotent**. `patchReload: "live"` applies
 the bundle a second time, and the host keys routes by path and throws on a

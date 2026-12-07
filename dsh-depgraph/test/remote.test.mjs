@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { splitRemoteBlob, parseRemoteScan, scanRemotes, fetchRemoteFacts, parseSocketOwners, parseSsNames, unitFromCgroup, containerFromCgroup, parseDockerPs, parseProcessList, processNames } from '../lib/remote.js'
+import { splitRemoteBlob, parseRemoteScan, scanRemotes, fetchRemoteFacts, remoteArgs, parseSocketOwners, parseSsNames, unitFromCgroup, containerFromCgroup, parseDockerPs, parseProcessList, processNames } from '../lib/remote.js'
 
 const BLOB = `@@hostname
 vm-example-01
@@ -101,7 +101,7 @@ test('docker ps rows are parsed without any container env', () => {
 
 test('a remote certificate becomes a dated node, and a key file never does', () => {
   const blob = `@@hostname
-hk-relay
+relayB-relay
 @@file /etc/nginx/ssl/example.com.crt
 -----BEGIN CERTIFICATE-----
 MIIB
@@ -124,15 +124,15 @@ MIIB
 -----END CERTIFICATE-----
 @@done
 `
-  const state = parseRemoteScan('hk', blob)
+  const state = parseRemoteScan('relayB', blob)
   assert.deepEqual(
     state.certs.map(c => c.name).sort(),
     ['1.example.com', 'ds.example.net', 'example.com'],
     'ca.cer is an intermediate, not a site',
   )
   for (const c of state.certs) {
-    assert.equal(c.host, 'host:hk-relay')
-    assert.ok(c.id.startsWith('cert:hk-relay/'), 'the id says which machine holds this copy')
+    assert.equal(c.host, 'host:relayB-relay')
+    assert.ok(c.id.startsWith('cert:relayB-relay/'), 'the id says which machine holds this copy')
     assert.equal(c.expiresInDays, null, 'a body that will not parse is undated, not wrong')
   }
   assert.ok(!JSON.stringify(state).includes('NEVER-READ'), 'no key material reaches the state')
@@ -182,8 +182,8 @@ test('the delimited blob splits into machine facts and per-file text', () => {
 })
 
 test('a remote blob becomes the same shape a local scan produces', () => {
-  const state = parseRemoteScan('jdcloud', BLOB, { addr: '203.0.113.12' })
-  assert.equal(state.host.alias, 'jdcloud')
+  const state = parseRemoteScan('vmB', BLOB, { addr: '203.0.113.12' })
+  assert.equal(state.host.alias, 'vmB')
   assert.equal(state.host.hostname, 'vm-example-01')
   assert.equal(state.remote, true)
   assert.deepEqual(state.ports.map(p => p.port), [443, 3001], 'only LISTEN sockets, both families')
@@ -204,7 +204,7 @@ test('a remote blob becomes the same shape a local scan produces', () => {
 })
 
 test('a remote scan is honest about what it could not read', () => {
-  const state = parseRemoteScan('jdcloud', BLOB)
+  const state = parseRemoteScan('vmB', BLOB)
   assert.equal(state.warnings.length, 1, 'one summary line, not one per unit')
   assert.ok(state.warnings[0].includes('工作目录'))
   assert.ok(state.warnings[0].includes('kefu.service'), 'the unit is still named')
@@ -258,7 +258,7 @@ test('the host allowlist and the cap are honoured', async () => {
 })
 
 test('the local windows host is not scanned over ssh', async () => {
-  const out = await scanRemotes([{ alias: 'win', hostname: '192.168.0.104', port: 22 }], { probe: async () => true })
+  const out = await scanRemotes([{ alias: 'win', hostname: '192.0.2.11', port: 22 }], { probe: async () => true })
   assert.equal(out.status.length, 0)
 })
 
@@ -266,8 +266,8 @@ test('an alias that points at this machine is not scanned as a remote', async ()
   // Scanning ourselves over ssh returns a duplicate host node carrying a second
   // copy of every local service.
   const byAddr = await scanRemotes(
-    [{ alias: 'lan105', hostname: '192.168.0.105', port: 22 }],
-    { probe: async () => true, selfHosts: ['192.168.0.105'] },
+    [{ alias: 'laptopA', hostname: '192.0.2.12', port: 22 }],
+    { probe: async () => true, selfHosts: ['192.0.2.12'] },
   )
   assert.equal(byAddr.status.length, 0)
   const byName = await scanRemotes(
@@ -296,7 +296,7 @@ test('the budget goes to the machines that answer, not the first ones in the fil
 test('a host known only by address is never turned into an ssh session', async () => {
   // `ssh desktop` has no Host block to resolve, so attempting it is pure noise.
   const out = await scanRemotes(
-    [{ alias: 'desktop', hostname: '192.168.0.104', port: 22, fromProfile: true }],
+    [{ alias: 'desktop', hostname: '192.0.2.11', port: 22, fromProfile: true }],
     { probe: async () => true, sshBinary: 'depgraph-definitely-not-a-real-ssh-binary' },
   )
   assert.deepEqual(out.status, [])
@@ -328,7 +328,7 @@ netstat: no support for \`AF INET (tcp)' on this system.
 11105 /data/data/com.termux/files/usr/bin/sshd -D
 11200 node server.js
 @@done`
-  const state = parseRemoteScan('phone', blob, { addr: '192.168.0.109', port: 8022 })
+  const state = parseRemoteScan('phone', blob, { addr: '192.0.2.13', port: 8022 })
   assert.equal(state.host.socketTable, 'unavailable')
   assert.equal(state.host.processCount, 2)
   assert.deepEqual(state.host.processes, ['sshd', 'node'])
@@ -337,4 +337,29 @@ netstat: no support for \`AF INET (tcp)' on this system.
   assert.equal(ssh.proc, 'sshd')
   assert.equal(state.ports.length, 1, 'no invented listeners beyond the proven one')
   assert.ok(state.warnings.some(w => /连接表/.test(w)), state.warnings.join(' | '))
+})
+
+test('a per-host scan identity adds -l/-i without touching the normal alias', () => {
+  const plain = remoteArgs('laptopA', { sshConfig: '/tmp/ssh_config' })
+  assert.ok(!plain.includes('-l'), 'no login override by default')
+  assert.equal(plain[plain.length - 2], 'laptopA')
+
+  const args = remoteArgs('laptopA', {
+    sshConfig: '/tmp/ssh_config',
+    overrides: { laptopA: { user: 'root', identityFile: '/home/u/.ssh/id_yaos' } },
+  })
+  const at = args.indexOf('-l')
+  assert.ok(at > 0)
+  assert.equal(args[at + 1], 'root')
+  const ik = args.indexOf('-i')
+  assert.equal(args[ik + 1], '/home/u/.ssh/id_yaos')
+  // The alias is still the target; the override changes identity only.
+  assert.equal(args[args.length - 2], 'laptopA')
+
+  // A hostile value is dropped rather than passed to ssh.
+  const bad = remoteArgs('laptopA', {
+    overrides: { laptopA: { user: 'root; rm -rf /', identityFile: '/x\n/y' } },
+  })
+  assert.ok(!bad.includes('-l'))
+  assert.ok(!bad.includes('-i'))
 })

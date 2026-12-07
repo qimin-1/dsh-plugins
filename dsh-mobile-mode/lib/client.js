@@ -1,16 +1,21 @@
 /**
  * dsh-mobile-mode — client half.
  *
- * Registers one component into the root-scoped `shell.overlay` slot (empty in the
- * default composition). That component:
- *   - injects the phone CSS (all rules live under `@media (max-width: 767px)`,
- *     so the desktop layout is untouched);
- *   - renders the half-circle drawer handle on the left edge and the scrim;
- *   - drives the *core* sidebar's own expand/collapse control, so the drawer
- *     always shows the real sidebar (conversation list, workspaces, panels) and
- *     the layout state stays owned by ui-layout's store.
+ * Since DSH 0.2.3-alpha.2 the shell owns the phone layout completely: below
+ * 768px AppFrame turns the sidebar into a drawer (`data-sidebar-drawer`), the
+ * mask at z-index 70 dismisses it, `selectPanel` collapses it on navigation,
+ * and its own top-left control is the only opener needed.
  *
- * No core source file is modified, so DSH upgrades cannot drop the patch.
+ * So this plugin no longer builds a second drawer. Overriding `sidebarCol` was
+ * what broke the core's own control: the core set its state to "expanded" while
+ * our `display:none` kept the column at zero width, which looked exactly like a
+ * dead button plus a dimmed screen. Everything the core now handles is left to
+ * the core.
+ *
+ * What remains here is only what the core does not do on a phone:
+ *   - the settings modal full screen, with its nav as a horizontal tab strip.
+ *
+ * All rules live under `@media (max-width: 767px)`, so desktop is untouched.
  */
 window.__ModuleLoader__.load({
   id: "dsh-mobile-mode",
@@ -22,86 +27,13 @@ window.__ModuleLoader__.load({
     const inject = ["slots"];
 
     const MOBILE_MAX = 767;
-    const OPEN_ATTR = "data-dsh-mobile-drawer";
-    const FRAME_ATTR = "data-dsh-mobile";
 
     const CSS = `
 /* ===== dsh-mobile-mode =====
-   Phone layout (viewport < 768px): the three-column shell becomes one column;
-   the sidebar leaves the grid and becomes a slide-in drawer, so the
-   conversation keeps the whole width. Everything >= 768px is untouched.
-
-   Themes keep ownership: only semantic aliases are used, with neutral fallbacks
-   for the first paint before ui-theme applies its tokens. */
+   The phone layout itself (single column, sidebar drawer, scrim, drawer close on
+   navigation) is provided by the DSH shell. This sheet only fills the two gaps
+   the shell leaves on a phone; nothing here overrides the drawer. */
 @media (max-width: 767px) {
-  /* Single column. AppFrame writes its tracks inline, hence !important here. */
-  [data-dsh-mobile] { grid-template-columns: minmax(0, 1fr) !important; }
-
-  /* The sidebar column is out of the flow by default. */
-  [data-dsh-mobile] [class*="sidebarCol"] { display: none !important; }
-
-  /* Open state: the same column becomes a fixed overlay drawer. Its content is
-     the core sidebar (the plugin clicked the core expand control first). */
-  html[data-dsh-mobile-drawer="open"] [data-dsh-mobile] [class*="sidebarCol"] {
-    display: block !important;
-    position: fixed !important;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 280px;
-    max-width: 85vw;
-    z-index: 45;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.25);
-    background: var(--dsw-specific-sidebar-fill, #ffffff);
-    animation: dsh-mobile-drawer-in var(--ds-transition-duration-slow, 180ms) var(--ds-ease-in-out, ease);
-  }
-
-  /* Column drag handles make no sense on a phone. */
-  [data-dsh-mobile] [data-side] { display: none !important; }
-
-  /* The core ships an edge strip button for re-expanding a collapsed sidebar.
-     Stretched across a one-column grid it becomes a full-width bar, and the
-     handle below already covers that job. Only the frame's own direct child is
-     matched, so the plugin's handle (inside the overlay layer) is untouched. */
-  [data-dsh-mobile] > button { display: none !important; }
-
-  /* Scrim between the drawer and the conversation. */
-  .dsh-mobile-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 44;
-    background: rgba(0, 0, 0, 0.4);
-    animation: dsh-mobile-fade-in var(--ds-transition-duration-slow, 180ms) var(--ds-ease-in-out, ease);
-  }
-
-  /* Half-circle tab on the left edge: the way into the drawer. */
-  .dsh-mobile-handle {
-    position: fixed;
-    top: 50%;
-    left: 0;
-    transform: translateY(-50%);
-    z-index: 30;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 44px;
-    padding: 0 0 0 4px;
-    border: 0.5px solid var(--dsw-alias-border-l2-darkmode-thin, rgba(0, 0, 0, 0.15));
-    border-left: none;
-    border-radius: 0 22px 22px 0;
-    background: var(--dsw-alias-button-floating-fill, rgba(255, 255, 255, 0.92));
-    color: var(--dsw-alias-label-secondary, #666666);
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-  }
-
-  .dsh-mobile-handle:hover {
-    background: var(--dsw-alias-button-floating-hover, rgba(240, 240, 240, 0.95));
-    color: var(--dsw-alias-label-primary, #111111);
-  }
-
   /* Settings modal: full-screen panel, nav becomes horizontal tabs on top.
      Anchored on the panel's stable data attribute; the panel's internals are
      nav (tabs) + one content div (header/actions + options). */
@@ -147,66 +79,71 @@ window.__ModuleLoader__.load({
   }
 }
 
-@media (min-width: 768px) {
-  .dsh-mobile-handle,
-  .dsh-mobile-scrim {
-    display: none !important;
+/* ===== phone touch layer =====
+   Plugins are written for a trackpad. On a phone that shows up as rows of 18-34px
+   controls and 11-14px labels, which is what makes panels feel "not adapted".
+   This layer only raises the floor for hit areas (44px, the WCAG 2.5.5 / Apple
+   HIG figure) and the minimum readable label size. It never changes layout,
+   colour or structure, and only applies to coarse pointers under 768px, so
+   desktop and mouse use are untouched. */
+@media (max-width: 767px) and (pointer: coarse) {
+  /* Interactive floor. inline-flex keeps icon+label buttons aligned; the
+     min sizes are ignored by elements that are already larger. */
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  summary {
+    min-height: 36px;
   }
-}
 
-@keyframes dsh-mobile-drawer-in {
-  from { transform: translateX(-100%); }
-  to { transform: none; }
-}
+  /* Tabs and toolbar icons get the full comfortable target. */
+  [role="tab"],
+  [role="menuitem"] {
+    min-height: 40px;
+    padding-block: 6px;
+  }
 
-@keyframes dsh-mobile-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+  /* Checkbox / radio / switch rows: the whole label is the target. */
+  label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 
-@media (prefers-reduced-motion: reduce) {
-  html[data-dsh-mobile-drawer="open"] [data-dsh-mobile] [class*="sidebarCol"],
-  .dsh-mobile-scrim {
-    transition: none;
-    animation: none;
+  /* A repo/mark badge is a 12-17px decoration that is still a tap target. Only
+     the minimum box grows; display and flow are untouched so inline text links
+     keep wrapping normally. */
+  a[href] {
+    min-height: 24px;
+    min-width: 24px;
+  }
+
+  /* Body copy floor. Kept at 12px because these panels are information dense;
+     11px turns Chinese glyphs into mush on a 390px screen. */
+  small,
+  .tk-hint,
+  [class*="hint"],
+  [class*="desc"],
+  [class*="sub"],
+  [class*="meta"] {
+    font-size: max(12px, 0.75em);
   }
 }
 `;
 
-    const isMobile = () => window.matchMedia("(max-width: " + MOBILE_MAX + "px)").matches;
-
-    /** The shell frame that owns the grid (the overlay layer's direct parent). */
+    /** The shell frame that owns the grid (the overlay layer's parent). */
     function frameEl() {
       const overlay = document.querySelector("[data-shell-overlay]");
       return overlay ? overlay.parentElement : null;
     }
 
-    /** Click the core sidebar's own open/collapse control. */
-    function coreToggle(kind) {
-      const col = document.querySelector('[class*="sidebarCol"]');
-      if (!col) return false;
-      const want = kind === "open"
-        ? /打开侧边栏|open sidebar/i
-        : /收起侧边栏|collapse sidebar/i;
-      const buttons = Array.prototype.slice.call(col.querySelectorAll("button[aria-label]"));
-      const hit = buttons.find((b) => want.test(b.getAttribute("aria-label") || ""));
-      if (hit && typeof hit.click === "function") {
-        hit.click();
-        return true;
-      }
-      return false;
-    }
-
     function MobileShell() {
-      const [open, setOpen] = React.useState(false);
-
       // Mark the frame while the viewport is phone-sized; the CSS keys off it.
+      // The attribute is only a hook for this sheet: it never drives the drawer.
       React.useEffect(() => {
         const sync = () => {
           const el = frameEl();
           if (!el) return;
-          if (isMobile()) el.setAttribute(FRAME_ATTR, "");
-          else el.removeAttribute(FRAME_ATTR);
+          if (window.matchMedia("(max-width: " + MOBILE_MAX + "px)").matches) el.setAttribute("data-dsh-mobile", "");
+          else el.removeAttribute("data-dsh-mobile");
         };
         sync();
         const mq = window.matchMedia("(max-width: " + MOBILE_MAX + "px)");
@@ -214,92 +151,11 @@ window.__ModuleLoader__.load({
         return () => {
           if (typeof mq.removeEventListener === "function") mq.removeEventListener("change", sync);
           const el = frameEl();
-          if (el) el.removeAttribute(FRAME_ATTR);
+          if (el) el.removeAttribute("data-dsh-mobile");
         };
       }, []);
 
-      // Publish the open state for the CSS; clear it on unmount.
-      React.useEffect(() => {
-        const root = document.documentElement;
-        if (open) root.setAttribute(OPEN_ATTR, "open");
-        else root.removeAttribute(OPEN_ATTR);
-        return () => root.removeAttribute(OPEN_ATTR);
-      }, [open]);
-
-      const openDrawer = React.useCallback(() => {
-        coreToggle("open");
-        setOpen(true);
-      }, []);
-
-      const closeDrawer = React.useCallback(() => {
-        coreToggle("close");
-        setOpen(false);
-      }, []);
-
-      // Picking a session inside the drawer dismisses it.
-      React.useEffect(() => {
-        if (!open) return;
-        const col = document.querySelector('[class*="sidebarCol"]');
-        if (!col) return;
-        const onClick = (e) => {
-          const target = e.target;
-          if (!(target instanceof Element)) return;
-          if (target.closest('[role="treeitem"], [data-session-item]')) closeDrawer();
-        };
-        col.addEventListener("click", onClick);
-        return () => col.removeEventListener("click", onClick);
-      }, [open, closeDrawer]);
-
-      // Leaving phone width closes the drawer so the desktop layout is never
-      // left in the narrow-expanded state by us.
-      React.useEffect(() => {
-        if (!open) return;
-        const mq = window.matchMedia("(min-width: " + (MOBILE_MAX + 1) + "px)");
-        const onChange = () => { if (mq.matches) closeDrawer(); };
-        if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
-        return () => {
-          if (typeof mq.removeEventListener === "function") mq.removeEventListener("change", onChange);
-        };
-      }, [open, closeDrawer]);
-
-      return h(
-        React.Fragment,
-        null,
-        h("style", { "data-dsh-mobile-mode": "" }, CSS),
-        open
-          ? h("div", {
-              className: "dsh-mobile-scrim",
-              onClick: closeDrawer,
-              "aria-hidden": "true",
-            })
-          : null,
-        h(
-          "button",
-          {
-            type: "button",
-            className: "dsh-mobile-handle",
-            "aria-label": "打开侧边栏",
-            onClick: openDrawer,
-          },
-          h(
-            "svg",
-            {
-              width: 14,
-              height: 14,
-              viewBox: "0 0 16 16",
-              fill: "none",
-              "aria-hidden": "true",
-            },
-            h("path", {
-              d: "M6 3L11 8L6 13",
-              stroke: "currentColor",
-              strokeWidth: 1.8,
-              strokeLinecap: "round",
-              strokeLinejoin: "round",
-            })
-          )
-        )
-      );
+      return h("style", { "data-dsh-mobile-mode": "" }, CSS);
     }
 
     function apply(ctx) {

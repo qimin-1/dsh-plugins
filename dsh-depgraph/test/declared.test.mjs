@@ -10,26 +10,26 @@ import { sanitizeDeclared } from '../lib/http.js'
 
 test('a value that looks like a key is refused, not stored', () => {
   assert.throws(
-    () => sanitizeDeclared({ entities: [{ id: 'relay:hk', name: 'sk-live-abcdefghijklmnop' }] }),
+    () => sanitizeDeclared({ entities: [{ id: 'relay:relayB', name: 'sk-test-placeholder' }] }),
     /看起来是密钥/,
   )
   assert.throws(
-    () => sanitizeDeclared({ entities: [{ id: 'relay:hk', name: 'A'.repeat(40) }] }),
+    () => sanitizeDeclared({ entities: [{ id: 'relay:relayB', name: 'A'.repeat(40) }] }),
     /看起来是密钥/,
   )
   assert.throws(
-    () => sanitizeDeclared({ edges: [{ from: 'a', to: 'b', note: 'ghp_0123456789abcdefghij' }] }),
+    () => sanitizeDeclared({ edges: [{ from: 'a', to: 'b', note: 'ghp_test_placeholder' }] }),
     /看起来是密钥/,
   )
 })
 
 test('an ordinary name, id or note passes through untouched', () => {
   const out = sanitizeDeclared({
-    entities: [{ id: 'relay:ali245', type: 'relay', name: 'ali245 中转', host: 'host:lan105', note: '全部隧道的出口' }],
-    edges: [{ from: 'tunnel:lan105/frpc#dsh', to: 'relay:ali245', type: 'tunnels_via', note: 'frp 服务端' }],
+    entities: [{ id: 'relay:relayA', type: 'relay', name: 'relayA 中转', host: 'host:laptopA', note: '全部隧道的出口' }],
+    edges: [{ from: 'tunnel:laptopA/frpc#dsh', to: 'relay:relayA', type: 'tunnels_via', note: 'frp 服务端' }],
   })
   assert.deepEqual(out.entities[0], {
-    id: 'relay:ali245', type: 'relay', name: 'ali245 中转', host: 'host:lan105', note: '全部隧道的出口',
+    id: 'relay:relayA', type: 'relay', name: 'relayA 中转', host: 'host:laptopA', note: '全部隧道的出口',
   })
   assert.equal(out.edges[0].type, 'tunnels_via')
   assert.equal(out.edges[0].note, 'frp 服务端')

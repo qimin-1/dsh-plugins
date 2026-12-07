@@ -73,9 +73,11 @@ export function createPerceptionTool(store, config = {}) {
     description:
       'Your environment knowledge map about this user - a hierarchical record of everything worth knowing, ' +
       'kept so you can recall it cheaply in later conversations (a skeleton of titles is already injected into your context each round). ' +
-      'What goes in: anything - apps and what they hold (contacts with names/character/habits/history/events, groups, payments), ' +
-      'system settings, devices, files and their contents, people, places, routines. ' +
+      'What goes in: anything - machines and their OS/disks/network/accounts, services and their ports/versions/status, ' +
+      'projects and their layout and backups, apps and what they hold (contacts with names/character/habits/history/events, groups, payments), ' +
+      'files and their contents, people, places, routines, promises. ' +
       'A node = a short title + the detail in content. Titles carry the skeleton; content carries the substance. ' +
+      'The standard\'s appendix examples are illustrations from different environments, not observations - never create a node just because an example shows one. ' +
       'The filing standard (4 data forms, 4 tree levels, one node format, three filing questions) lives in the root node titled _framework: ' +
       'read it before your first add/update in a conversation and file everything by it; it is attached in full whenever you create a top-level node. ' +
       'That node is fixed (read-only for everyone, you included): you can read it, but never edit, rename, delete it, or add children under it. ' +
@@ -85,7 +87,8 @@ export function createPerceptionTool(store, config = {}) {
       'archive = list deleted subtrees (use offset to page back through older ones); restore = move an archived subtree back into the map (archive_id; it then leaves the archive). ' +
       'Only the user can permanently delete archive entries; you cannot. ' +
       '**Write all titles and content in English** - for the same meaning English costs 30-50% fewer tokens, and this map is injected into your context. ' +
-      'Proper nouns (app names, people, places, document titles) stay exactly as they are.',
+      'Proper nouns (host names, app names, people, places, document titles) stay exactly as they are. ' +
+      'Never write a password, token or private key into a node - record where the credential lives (file path / env var name), not its value.',
     parameters: {
       type: 'object',
       properties: {
@@ -135,7 +138,8 @@ export function createPerceptionTool(store, config = {}) {
             const fw = store.get(store.frameworkId())
             result.filing_standard_note =
               'You created a TOP-LEVEL node (an L1 domain). The universal filing framework is attached in full - ' +
-              'check this new root against its L1 domain list (apps.<app> / persons / events / system / device / media / tasks / inbox).'
+              'check this new root against its L1 hints (hosts / services / projects / apps.<app> / persons / events / tasks / files / inbox). ' +
+              'The hints are scaffolding, not a closed set: the three filing questions decide, and older layouts (system/device/media) stay valid where they are.'
             result.filing_standard = fw ? fw.content : ''
           }
           return result

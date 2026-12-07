@@ -35,8 +35,8 @@ function graphWithEdges(edges) {
   return {
     nodes: [
       { id: 'svc:laptop/dsh-web.service', type: 'service', name: 'dsh-web.service' },
-      { id: 'host:ali245', type: 'host', name: 'ali245' },
-      { id: 'host:hk', type: 'host', name: 'hk' },
+      { id: 'host:relayA', type: 'host', name: 'relayA' },
+      { id: 'host:relayB', type: 'host', name: 'relayB' },
       { id: 'domain:api.example.com', type: 'domain', name: 'api.example.com' },
     ],
     edges,
@@ -108,14 +108,14 @@ test('layaAvailable: reports whether a usable interpreter is present', () => {
 
 test('residualRelations: only soft edges are offered', () => {
   const graph = graphWithEdges([
-    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:ali245', type: 'routes_to', hard: false, evidence: 'nginx proxy_pass 未匹配' },
-    { key: 'b->c', from: 'host:ali245', to: 'domain:api.example.com', type: 'resolves_to', hard: true, evidence: 'config' },
+    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:relayA', type: 'routes_to', hard: false, evidence: 'nginx proxy_pass 未匹配' },
+    { key: 'b->c', from: 'host:relayA', to: 'domain:api.example.com', type: 'resolves_to', hard: true, evidence: 'config' },
   ])
   const rows = residualRelations(graph)
   assert.equal(rows.length, 1)
   assert.equal(rows[0].id, 'a->b')
   assert.match(rows[0].text, /dsh-web\.service/)
-  assert.match(rows[0].text, /ali245/)
+  assert.match(rows[0].text, /relayA/)
 })
 
 test('residualRelations: an edge with a missing endpoint is skipped', () => {
@@ -160,7 +160,7 @@ test('classifyRelations: an empty batch needs no model at all', async () => {
 
 test('classifyGraph: no residual relations means no model call', async () => {
   const graph = graphWithEdges([
-    { key: 'b->c', from: 'host:ali245', to: 'domain:api.example.com', type: 'resolves_to', hard: true, evidence: '' },
+    { key: 'b->c', from: 'host:relayA', to: 'domain:api.example.com', type: 'resolves_to', hard: true, evidence: '' },
   ])
   const out = await classifyGraph(graph, { enabled: true, allowedPythons: [] })
   assert.equal(out.ok, true)
@@ -170,7 +170,7 @@ test('classifyGraph: no residual relations means no model call', async () => {
 
 test('classifyGraph: a failed model leaves everything unresolved, nothing accepted', async () => {
   const graph = graphWithEdges([
-    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:ali245', type: 'routes_to', hard: false, evidence: 'nginx' },
+    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:relayA', type: 'routes_to', hard: false, evidence: 'nginx' },
   ])
   const out = await classifyGraph(graph, { enabled: true, allowedPythons: [] })
   assert.equal(out.ok, false)
@@ -182,8 +182,8 @@ test('classifyGraph: a failed model leaves everything unresolved, nothing accept
 test('classifyGraph: a confident guess is accepted, a shaky one stays unresolved', async (t) => {
   if (!PYTHON) return t.skip('no python available for the stub classifier')
   const graph = graphWithEdges([
-    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:ali245', type: 'routes_to', hard: false, evidence: 'confident' },
-    { key: 'b->c', from: 'host:hk', to: 'domain:api.example.com', type: 'resolves_to', hard: false, evidence: 'shaky' },
+    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:relayA', type: 'routes_to', hard: false, evidence: 'confident' },
+    { key: 'b->c', from: 'host:relayB', to: 'domain:api.example.com', type: 'resolves_to', hard: false, evidence: 'shaky' },
   ])
   const out = await classifyGraph(graph, { enabled: true, allowedPythons: ALLOWED, script: STUB, acceptConfidence: 0.5 })
   assert.equal(out.ok, true)
@@ -198,7 +198,7 @@ test('classifyGraph: a confident guess is accepted, a shaky one stays unresolved
 test('classifyGraph: raising the bar moves a guess out of the accepted list', async (t) => {
   if (!PYTHON) return t.skip('no python available for the stub classifier')
   const graph = graphWithEdges([
-    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:ali245', type: 'routes_to', hard: false, evidence: 'confident' },
+    { key: 'a->b', from: 'svc:laptop/dsh-web.service', to: 'host:relayA', type: 'routes_to', hard: false, evidence: 'confident' },
   ])
   const out = await classifyGraph(graph, { enabled: true, allowedPythons: ALLOWED, script: STUB, acceptConfidence: 0.95 })
   assert.equal(out.ok, true)

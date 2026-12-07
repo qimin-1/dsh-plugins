@@ -9,10 +9,11 @@
  */
 import { scanLocal, probeTcp } from './collect.js'
 import { scanRemotes } from './remote.js'
-import { buildGraph } from './graph.js'
+import { buildGraph, graphRevision } from './graph.js'
 import { diff, formatDiff } from './impact.js'
-import { auditGraph, gateChange } from './gate.js'
+import { auditGraph, gateChange, freshness } from './gate.js'
 import { validateGraph, redactGraph } from './validate.js'
+import { deriveEvents, filterEvents, eventCounts } from './events.js'
 import { DecisionStore } from './decisions.js'
 import { buildQuestions, answersToDecisions, situationFor } from './questions.js'
 import { HintsStore } from './hints.js'
@@ -54,6 +55,9 @@ export function remoteOptions(config = {}) {
     timeoutMs: Number(o.timeoutMs) || 25000,
     // same file decides who is a host and how ssh connects to it
     sshConfig: o.sshConfig || config.sshConfig || '',
+    // Optional per-alias scan identity, e.g. { laptopA: { user: 'root' } }.
+    // Only affects the scanner; the operator's normal ssh alias is untouched.
+    overrides: o.overrides && typeof o.overrides === 'object' ? o.overrides : {},
   }
 }
 
@@ -77,6 +81,10 @@ export class DepgraphService {
     // (`warm` absent) still means "on".
     this.layaWarm = this.laya.warm === true
     this.worker = null
+    // Optional in-process event seam (cordis ctx.emit), wired by index.js. A
+    // future orchestrator bridge subscribes to 'depgraph/event' without polling.
+    this.emitEvent = null
+    this.eventsCap = Number(config.events?.cap) || 2000
   }
 
   /** The resident classifier, created on first use. */
@@ -144,7 +152,7 @@ export class DepgraphService {
           alias: this.config.hostAlias || '',
           tunnelFiles: this.config.tunnelFiles || [],
           agentConfigs: this.config.agentConfigs || [],
-          nginxDirs: this.config.nginxDirs || undefined,
+          nginxDirs: this.config.nginxDirs?.length ? this.config.nginxDirs : undefined,
           sshConfig: this.config.sshConfig || '',
           hostProfiles: this.config.hostProfiles || {},
           probeRemotes: this.config.probeRemotes !== false,
@@ -178,11 +186,14 @@ export class DepgraphService {
         // masked rather than published; structural problems are surfaced.
         const validation = validateGraph(graph)
         if (!validation.ok) graph = redactGraph(graph)
+        // Stable content revision of the final (post-redaction) graph: the
+        // snapshot identity an orchestrator binds a Mandate to (§9.1/§9.3).
+        graph.revision = graphRevision(graph)
         const delta = diff(previous, graph)
         // laya post-hoc audit: deterministic checks on the fresh graph. It runs
         // on every scan so the prompt block and the page always show the same
         // verdict; findings are stored, never acted on automatically.
-        const audit = auditGraph(graph, delta, this.config.gate)
+        const audit = auditGraph(graph, delta, this.config.gate, declared)
         // Fold validation findings into the same audit so there is one place the
         // page and the prompt ask "is anything wrong right now".
         if (validation.issues.length) {
@@ -202,12 +213,19 @@ export class DepgraphService {
           lastScanMs: Date.now() - startedAt,
           lastError: '',
           scanCount: (meta.scanCount || 0) + 1,
+          revision: graph.revision,
           lastDiff: compactDiff(delta),
           lastAudit: { at: Date.now(), verdict: audit.verdict, findings: audit.findings.slice(0, 40), counts: audit.counts },
           lastValidate: { at: Date.now(), ok: validation.ok, counts: validation.counts, issues: validation.issues.slice(0, 20) },
           remoteStatus: state.remoteStatus,
         })
         this.lastError = ''
+        // Depgraph Source (§9.1): turn this scan's proved changes into a durable,
+        // idempotent event stream, and announce each genuinely new event on the
+        // cordis seam so an in-process orchestrator can subscribe without polling.
+        // Derived at this named call point — never from a timer or callback race.
+        const fresh = freshness(graph.scanAt, Date.now(), this.config.gate?.staleHours)
+        const appended = this.recordEvents({ graph, delta, audit, fresh, meta: { lastError: '' }, now: Date.now() })
         // The residual relations are classified after the scan has already
         // answered, and not waited for: the model costs a few seconds to load
         // and the scan must not hang on it. The verdict lands in meta.lastLaya
@@ -224,6 +242,8 @@ export class DepgraphService {
           state,
           durationMs: Date.now() - startedAt,
           summary: formatDiff(delta),
+          revision: graph.revision,
+          events: { added: appended.added, total: appended.total },
         }
       } catch (error) {
         this.lastError = error instanceof Error ? error.message : String(error)
@@ -240,6 +260,31 @@ export class DepgraphService {
   /** Graph as stored; never scans implicitly so read paths stay fast. */
   graph() {
     return this.store.graph()
+  }
+
+  /** The structured event feed, filtered (butler design §9.1/§9.2). Read-only. */
+  events(filter = {}) {
+    return filterEvents(this.store.events(), filter)
+  }
+
+  /** Severity counts over the whole feed, for the page badge / status block. */
+  eventSummary() {
+    const all = this.store.events()
+    return { ...eventCounts(all), revision: this.store.meta().revision || this.graph()?.revision || '' }
+  }
+
+  /**
+   * Derive this scan's events, persist them deduped, and emit each genuinely new
+   * one on the cordis seam. Returns {added, total, fresh}. Separated from scan()
+   * so the derive→persist→emit chain is testable without a real machine scan.
+   */
+  recordEvents({ graph, delta = null, audit = null, fresh = null, meta = null, now = Date.now() } = {}) {
+    const derived = deriveEvents({ graph, delta, audit, fresh, meta, now })
+    const appended = this.store.appendEvents(derived, this.eventsCap)
+    if (typeof this.emitEvent === 'function') {
+      for (const e of appended.fresh) { try { this.emitEvent(e) } catch { /* emission is best-effort */ } }
+    }
+    return appended
   }
 
   /**

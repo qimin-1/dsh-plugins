@@ -21,7 +21,7 @@ function setup(overrides = {}) {
 const call = (tool, args) => tool.execute(args, {})
 
 test('the action list matches the tool schema', () => {
-  assert.deepEqual(ACTIONS.sort(), ['add', 'entities', 'list', 'merge', 'pin', 'remove', 'search', 'stats', 'update'].sort())
+  assert.deepEqual(ACTIONS.sort(), ['add', 'archive', 'entities', 'list', 'merge', 'pin', 'remove', 'search', 'stats', 'update'].sort())
   const { tool } = setup()
   assert.deepEqual([...tool.parameters.properties.action.enum].sort(), ACTIONS.sort())
 })
@@ -45,7 +45,7 @@ test('add lands on a dimension that exists in that store, not on 笔记 for ever
 
 test('entities can be looked up, which is the only way to read a card', async () => {
   const { tool, store } = setup()
-  store.upsertEntity({ name: 'ali245', type: '地点', attributes: { 用途: 'frp 中转', 注意: 'nft default ACCEPT' } })
+  store.upsertEntity({ name: 'relayA', type: '地点', attributes: { 用途: 'frp 中转', 注意: 'nft default ACCEPT' } })
   store.upsertEntity({ name: 'dsh-memory', type: '项目', attributes: { 关系: '长期记忆插件' } })
 
   const all = await call(tool, { action: 'entities' })
@@ -56,7 +56,7 @@ test('entities can be looked up, which is the only way to read a card', async ()
   // Attribute values are searchable, not just names: the reason to have a card
   // is that you remember something about it, not its exact name.
   const byAttr = await call(tool, { action: 'entities', q: 'default ACCEPT' })
-  assert.deepEqual(byAttr.entities.map(e => e.name), ['ali245'])
+  assert.deepEqual(byAttr.entities.map(e => e.name), ['relayA'])
 
   const byType = await call(tool, { action: 'entities', type: '项目' })
   assert.deepEqual(byType.entities.map(e => e.name), ['dsh-memory'])
@@ -162,21 +162,24 @@ test('update refuses a correction and says why', async () => {
 
 test('merge appends and is idempotent', async () => {
   const { tool, store } = setup()
-  const add = await call(tool, { action: 'add', content: '机器是 Dell' })
+  const add = await call(tool, { action: 'add', content: '机器是 ExampleBook' })
   const first = await call(tool, { action: 'merge', id: add.added.id, content: '系统 Ubuntu' })
   assert.equal(first.success, true)
   const again = await call(tool, { action: 'merge', id: add.added.id, content: '系统 Ubuntu' })
   assert.equal(again.unchanged, true)
-  assert.equal(store.get(add.added.id).content, '机器是 Dell 系统 Ubuntu')
+  assert.equal(store.get(add.added.id).content, '机器是 ExampleBook 系统 Ubuntu')
 })
 
-test('remove deletes and warns that it is final', async () => {
+test('remove moves the entry to the recycle bin and says it is recoverable', async () => {
   const { tool, store } = setup()
   const add = await call(tool, { action: 'add', content: 'forget me' })
   const r = await call(tool, { action: 'remove', id: add.added.id })
   assert.equal(r.success, true)
-  assert.match(r.note, /cannot be undone/)
+  assert.match(r.note, /recycle bin/)
+  assert.match(r.note, /user can restore/)
+  assert.equal(r.trashId > 0, true)
   assert.equal(store.all().length, 0)
+  assert.equal(store.listTrash().entries[0].entry.content, 'forget me')
 })
 
 test('pin toggles and unpinning uses pinned:false', async () => {
@@ -211,5 +214,61 @@ test('execute tolerates a missing args object', async () => {
   const r = await tool.execute(undefined, {})
   assert.equal(r.success, false)
   assert.match(r.error, /unknown action/)
+})
+
+test('add refuses an exact duplicate within the same store and returns the existing entry', async () => {
+  const { tool, store } = setup()
+  const first = await call(tool, { action: 'add', content: '用户偏好简短回复', dim: '偏好' })
+  const again = await call(tool, { action: 'add', content: '  用户偏好简短回复  ', dim: '偏好' })
+  assert.equal(again.success, true)
+  assert.equal(again.duplicate, true)
+  assert.equal(again.added.id, first.added.id)
+  assert.equal(store.all().length, 1, 'no second entry was created')
+})
+
+test('add is refused when the store is full, and hands back low-score entries to relieve it', async () => {
+  const { tool } = setup({ memoryBudget: 20 })
+  const seed = await call(tool, { action: 'add', content: 'a', dim: '笔记' })
+  assert.equal(seed.success, true)
+  const r = await call(tool, { action: 'add', content: '这是一条明显超过剩余预算的长记忆内容用于触发满仓拒绝', dim: '笔记' })
+  assert.equal(r.success, false)
+  assert.match(r.error, /full/)
+  assert.match(r.usage, /\/20$/)
+  assert.ok(Array.isArray(r.candidates) && r.candidates.length >= 1)
+  assert.ok(r.candidates.some(c => c.id === seed.added.id))
+})
+
+test('a duplicate is still refused even when the store is full (dedup runs before the budget check)', async () => {
+  const { tool } = setup({ memoryBudget: 20 })
+  await call(tool, { action: 'add', content: 'a', dim: '笔记' })
+  const r = await call(tool, { action: 'add', content: 'a', dim: '笔记' })
+  assert.equal(r.success, true)
+  assert.equal(r.duplicate, true)
+})
+
+test('archive hides an entry from injection without deleting it, and unarchive restores it', async () => {
+  const { tool, store } = setup()
+  const add = await call(tool, { action: 'add', content: '暂时不用的事实' })
+  const arch = await call(tool, { action: 'archive', id: add.added.id })
+  assert.equal(arch.success, true)
+  assert.equal(arch.entry.archived, true)
+  assert.equal(store.byStore(STORE_USER).length, 0, 'archived entries do not ride in the request')
+  assert.equal(store.all().length, 1, 'but the fact is still on disk')
+  const listed = await call(tool, { action: 'list' })
+  assert.equal(listed.count, 0)
+  const back = await call(tool, { action: 'archive', id: add.added.id, archived: false })
+  assert.equal(back.entry.archived, false)
+  assert.equal(store.byStore(STORE_USER).length, 1)
+})
+
+test('stats and list report per-store usage against the injection budget', async () => {
+  const { tool } = setup()
+  await call(tool, { action: 'add', content: 'a', dim: '笔记' })
+  const stats = await call(tool, { action: 'stats' })
+  assert.equal(stats.usage.memory.budget, 350000)
+  assert.ok(stats.usage.memory.used > 0)
+  assert.equal(stats.usage.work.budget, 200000)
+  const listed = await call(tool, { action: 'list' })
+  assert.ok(listed.usage && listed.usage.self.budget === 100000)
 })
 

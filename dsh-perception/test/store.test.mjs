@@ -23,9 +23,9 @@ test('seeds the framework node and keeps it read-only', () => {
 test('add / read / update / path', () => {
   const { store } = tempStore()
   const root = store.add(0, 'apps', '')
-  const wx = store.add(root.id, '微信', '')
-  const contact = store.add(wx.id, '张三', '- type: object\n- summary: college friend')
-  assert.equal(store.pathOf(contact.id), 'apps / 微信 / 张三')
+  const wx = store.add(root.id, 'WX', '')
+  const contact = store.add(wx.id, 'Morgan', '- type: object\n- summary: college friend')
+  assert.equal(store.pathOf(contact.id), 'apps / WX / Morgan')
   assert.equal(typeOf(contact.content), 'object')
   store.update(contact.id, { content: '- type: object\n- summary: updated' })
   assert.match(store.get(contact.id).content, /updated/)
@@ -85,8 +85,8 @@ test('skeleton injects titles and shows truncation visibly', () => {
 test('search matches title and content', () => {
   const { store } = tempStore()
   store.add(0, 'persons', '')
-  const n = store.add(0, '张三', '- type: object\n- summary: college friend')
-  const byTitle = store.search('张三')
+  const n = store.add(0, 'Morgan', '- type: object\n- summary: college friend')
+  const byTitle = store.search('Morgan')
   assert.equal(byTitle[0].id, n.id)
   const byContent = store.search('college friend')
   assert.ok(byContent.some(r => r.id === n.id))
@@ -95,4 +95,63 @@ test('search matches title and content', () => {
 test('token estimator is monotonic', () => {
   assert.ok(estimateTokens('abcdefgh') >= 2)
   assert.ok(estimateTokens('中文中文') > estimateTokens('abcdefgh'))
+})
+
+test('a v1 framework node is revised once to the neutral edition, old text kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-perception-mig-'))
+  const first = new PerceptionStore({ dataDir: dir })
+  const fid = first.frameworkId()
+  // Simulate a tree that shipped with the phone edition of the standard.
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'tree.json'), 'utf8'))
+  const fw = raw.nodes.find(n => n.id === fid)
+  fw.content = '# Perception Archive Universal Framework v1.0\n\nphone edition'
+  fs.writeFileSync(path.join(dir, 'tree.json'), JSON.stringify(raw), 'utf8')
+
+  const second = new PerceptionStore({ dataDir: dir })
+  assert.match(second.get(fid).content, /Universal Framework v3\.0/)
+  assert.match(second.get(fid).content, /hosts \/ services \/ projects/)
+  const backup = fs.readFileSync(path.join(dir, 'framework.v1.bak.txt'), 'utf8')
+  assert.match(backup, /v1\.0/)
+
+  // A later boot must neither rewrite the backup nor touch the tree again.
+  const before = fs.readFileSync(path.join(dir, 'tree.json'), 'utf8')
+  const third = new PerceptionStore({ dataDir: dir })
+  assert.equal(third.get(fid).content, second.get(fid).content)
+  assert.equal(fs.readFileSync(path.join(dir, 'tree.json'), 'utf8'), before)
+  assert.equal(fs.readFileSync(path.join(dir, 'framework.v1.bak.txt'), 'utf8'), backup)
+
+  // A v2 tree migrating to v3 keeps its own backup, and never overwrites v1's.
+  const raw2 = JSON.parse(fs.readFileSync(path.join(dir, 'tree.json'), 'utf8'))
+  raw2.nodes.find(n => n.id === fid).content = '# Perception Archive Universal Framework v2.0\n\nserver edition'
+  fs.writeFileSync(path.join(dir, 'tree.json'), JSON.stringify(raw2), 'utf8')
+  const fourth = new PerceptionStore({ dataDir: dir })
+  assert.match(fourth.get(fid).content, /v3\.0/)
+  assert.match(fs.readFileSync(path.join(dir, 'framework.v2.bak.txt'), 'utf8'), /server edition/)
+  assert.equal(fs.readFileSync(path.join(dir, 'framework.v1.bak.txt'), 'utf8'), backup)
+})
+
+test('the neutral edition forbids credential values, names all sources, and demotes examples', () => {
+  const { store } = tempStore()
+  const c = store.get(store.frameworkId()).content
+  assert.match(c, /Never write a password, token or private key/)
+  assert.match(c, /source: manual\|agent\|ssh\|scan\|log\|screenshot/)
+  assert.match(c, /older hints \(system \/ device \/ media/)
+  assert.match(c, /Never create a node just because an example shows one/)
+  assert.match(c, /environment-neutral/)
+})
+
+test('an external edit is picked up, not overwritten by the cached copy', () => {
+  const { store, dir } = tempStore()
+  const file = path.join(dir, 'tree.json')
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  raw.nodes.push({ id: 999, parentId: 0, title: 'external', content: '- type: object', createdAt: 1, updatedAt: 1 })
+  fs.writeFileSync(file, JSON.stringify(raw), 'utf8')
+
+  // The read sees it immediately (no restart)...
+  assert.ok(store.list().some(n => n.id === 999))
+  // ...and the next write persists it instead of dropping it.
+  store.add(0, 'after', '')
+  const again = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.ok(again.nodes.some(n => n.id === 999))
+  assert.ok(again.nodes.some(n => n.title === 'after'))
 })

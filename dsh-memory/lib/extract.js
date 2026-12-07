@@ -56,15 +56,50 @@ export function buildConsolidationPrompt({ existing, transcript }) {
   lines.push(`  ${STORE_SELF} — your own notes, written in the first person (I / me / my). Dimensions: ${SELF_DIMS.join(', ')}`)
   lines.push('"The user gets impatient when criticised" is memory. "I felt stuck when corrected" is self.')
   lines.push('"We tried the streaming decoder and it silently dropped 14 of 15 frames" is work.')
-  lines.push('The test is the subject, not the topic. When more than one is present, write one entry')
-  lines.push('per subject — never blend them.')
+lines.push('The test is the subject, not the topic. When more than one is present, write one entry')
+lines.push('per subject — never blend them.')
+lines.push('')
+// What each dimension means. The Android build's consolidator prompt spells these
+// out (AiClient.consolidateMemories); a bare name list leaves the model guessing
+// whether "环境" is the user's machines or the project's runtime, and misfiles follow.
+lines.push('What the user dimensions mean:')
+lines.push('  称呼 = what to call him; 身份 = who he is; 性格 = his temperament and how he thinks;')
+lines.push('  沟通 = how he wants you to talk to him; 偏好 = what he likes, dislikes and will not have;')
+lines.push('  学习 = what he wants to learn or is learning; 工作方式 = how he wants you to go about things for him;')
+lines.push('  目标 = what he wants and is working on; 环境 = his devices, network and the services he uses;')
+lines.push('  纠正 = what he has corrected you on (the most important); 安全 = lines that must not be crossed;')
+lines.push('  重要 = the people, dates and errands that matter; 笔记 = conclusions written down on his behalf')
+lines.push('What the self dimensions mean (every one written in the first person):')
+lines.push('  身份 = what you take yourself to be; 成长 = what you have learned and how you changed;')
+lines.push('  关系 = how your relation with the user deepened; 世界观 = how you see things; 好奇 = what you want to understand;')
+lines.push('  创意 = ideas that came from you; 价值 = what you consider important; 情感 = your own feelings;')
+lines.push('  预测 = your judgments about what is coming; 存在 = your thinking about "what I am"')
   lines.push('')
   lines.push('What each working dimension is for:')
   lines.push('  · 序 — conventions, standing rules, house style, skills figured out. Read before starting')
   lines.push('  · 事 — what was done, and how it turned out. The episodic record')
   lines.push('  · 判 — decisions, and why a rule changed. A decision outlives the episode that produced it')
-  lines.push('If a task was approved, an approach rejected, or a rule set for next time, that is 序 or 判 —')
-  lines.push('not 事. A run of steps with no decision in it belongs in 事 alone.')
+lines.push('If a task was approved, an approach rejected, or a rule set for next time, that is 序 or 判 —')
+lines.push('not 事. A run of steps with no decision in it belongs in 事 alone.')
+lines.push('')
+// The reference build's "recording discipline (against clutter)". In Android it sits
+// in the main assistant's work-method prompt (MainActivity.java:18755-18758), not in
+// the consolidator — but its purpose is exactly a lean work record, which is what the
+// work store is for, so the semantics adapt here even though the host prompt differs.
+lines.push('Keeping the work record lean:')
+lines.push('  Record only four kinds: decision points, state changes, exceptions, outputs.')
+lines.push('  Never record: the raw input in full, intermediate moves that carry no new information,')
+lines.push('  full reasoning traces, or repeated successes (fold those into one line).')
+lines.push('  The test: if this went wrong later, would you need to look this entry up? No → leave it out.')
+// The four kinds are a clutter filter, not a phone feature — they transfer to any
+// host. But on this machine the work is on servers and code, not apps and calls, so
+// spell out what each kind means here or the model will file phone-shaped events.
+// This governs the work store (序/事/判) only; facts about the user use the dimensions above.
+lines.push('  This work is on machines and services, so read the four kinds accordingly:')
+lines.push('  decision = a choice between approaches, providers, paths or rules; state change = a deploy,')
+lines.push('  restart, config or file edit that altered the system; exception = a failure together with its')
+lines.push('  cause (also file it as a 失败经验 entity); output = a delivered artifact, a test result, a verified fact.')
+lines.push('  A tool call or a command run is not itself a memory — only its decision, change, failure or result is.')
   lines.push('')
   lines.push('What is worth remembering:')
   lines.push('  · Preferences, boundaries, standing instructions, corrections')

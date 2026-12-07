@@ -89,13 +89,13 @@ test('a second apply on the same connection keeps every route alive', () => {
   // on the same connection is a no-op that reports reuse.
   const first = makeCtx()
   const r1 = apply(first.ctx, { dataDir: tmpdir(), routes: true })
-  assert.equal(first.table.size, 11, 'the first pass registers all eleven')
+  assert.equal(first.table.size, 17, 'the first pass registers all seventeen')
 
   const second = makeCtx()
   second.ctx.get = (name) => (name === 'connection' ? first.services.connection : undefined)
   apply(second.ctx, { dataDir: tmpdir(), routes: true })
 
-  assert.equal(first.table.size, 11, 'the route table is unchanged and complete')
+  assert.equal(first.table.size, 17, 'the route table is unchanged and complete')
   assert.equal(second.table.size, 0, 'the second pass added nothing and threw nothing')
   assert.ok(r1.store, 'apply still hands back its store')
 })
@@ -121,11 +121,17 @@ test('apply registers every route the panel needs', () => {
   assert.deepEqual(seen, [
     'GET /api/memory/entities',
     'GET /api/memory/entries',
+    'GET /api/memory/export',
+    'GET /api/memory/models',
+    'GET /api/memory/preview',
     'GET /api/memory/status',
+    'GET,POST /api/memory/settings',
+    'GET,POST /api/memory/trash',
     'POST /api/memory/consolidate',
     'POST /api/memory/create',
     'POST /api/memory/entity/remove',
     'POST /api/memory/entity/update',
+    'POST /api/memory/import',
     'POST /api/memory/merge',
     'POST /api/memory/remove',
     'POST /api/memory/sweep',
@@ -256,18 +262,83 @@ test('the panel can merge into an entry', async () => {
   assert.match(store.get(entry.id).content, /简短回复.*先给结论/)
 })
 
-test('the panel can delete for real, and only with an id', async () => {
+test('the panel can move an entry to the recycle bin, restore it, and purge it', async () => {
   const { ctx, registered } = makeCtx()
   const { store } = apply(ctx, { dataDir: tmpdir() })
   const entry = store.add({ content: '临时条目', dim: '笔记' })
   const remove = route(registered, '/api/memory/remove', 'POST')
+  const trash = route(registered, '/api/memory/trash', 'GET')
+  const trashPost = (payload) => trash.fetch({ method: 'POST', json: async () => payload })
 
   const missing = await post(remove, {})
   assert.equal(missing.status, 400)
 
   const gone = await (await post(remove, { id: entry.id })).json()
   assert.equal(gone.ok, true)
-  assert.equal(store.all().length, 0)
+  assert.equal(gone.trashed, true)
+  assert.equal(store.all().length, 0, 'the live archive no longer carries it')
+  assert.equal(store.get(entry.id), undefined)
+
+  const listed = await (await trash.fetch({})).json()
+  assert.equal(listed.total, 1)
+  assert.equal(listed.entries[0].entry.id, entry.id, 'the whole record is kept')
+
+  const restored = await (await trashPost({ action: 'restore', kind: 'entry', id: listed.entries[0].trashId })).json()
+  assert.equal(restored.ok, true)
+  assert.equal(store.get(entry.id).content, '临时条目', 'restore keeps the original id and text')
+
+  // Move it out again and erase it for good through the bin's own action.
+  const again = await (await post(remove, { id: entry.id })).json()
+  const purged = await (await trashPost({ action: 'purge', kind: 'entry', id: again.trashId })).json()
+  assert.equal(purged.ok, true)
+  assert.equal(store.listTrash().total, 0)
+  assert.equal(store.get(entry.id), undefined)
+})
+
+test('entity cards use the same recycle bin', async () => {
+  const { ctx, registered } = makeCtx()
+  const { store } = apply(ctx, { dataDir: tmpdir() })
+  const card = store.upsertEntity({ name: 'hostA', type: '设备' })
+  const trash = route(registered, '/api/memory/trash', 'GET')
+  const trashPost = (payload) => trash.fetch({ method: 'POST', json: async () => payload })
+
+  const gone = await (await post(route(registered, '/api/memory/entity/remove', 'POST'), { id: card.id })).json()
+  assert.equal(gone.trashed, true)
+  assert.equal(store.entities().length, 0)
+
+  const listed = await (await trash.fetch({})).json()
+  assert.equal(listed.entities.length, 1)
+  const restored = await (await trashPost({ action: 'restore', kind: 'entity', id: listed.entities[0].trashId })).json()
+  assert.equal(restored.ok, true)
+  assert.equal(store.entities()[0].name, 'hostA')
+})
+
+test('the preview route returns the injected block and its self-checks', async () => {
+  const { ctx, registered } = makeCtx()
+  const { store } = apply(ctx, { dataDir: tmpdir(), routes: true, memoryBudget: 500 })
+  store.add({ content: '这条会进注入块', dim: '笔记' })
+  store.add({ content: 'x'.repeat(2000), dim: '笔记' })
+  // The same sentence twice: store.add has no duplicate guard, which is exactly
+  // how an archive from before the tool's guard can still carry duplicates.
+  store.add({ content: '这条会进注入块', dim: '笔记' })
+
+  const before = store.all().map((e) => e.exposures)
+  const res = await route(registered, '/api/memory/preview', 'GET').fetch({})
+  const body = await res.json()
+
+  assert.equal(body.ok, true)
+  assert.match(body.text, /长期记忆/)
+  assert.ok(body.text.includes('【长期记忆'), 'the text is the rendered block, not a summary')
+  assert.equal(body.chars, body.text.length)
+  assert.ok(body.tokens > 0)
+  assert.ok(body.chars > 0)
+  const memory = body.stores.find((s) => s.key === 'memory')
+  assert.equal(memory.budget, 500)
+  assert.ok(memory.total >= 3)
+  assert.ok(memory.included < memory.total, 'the 500-token cap truncates a 2,000-character entry')
+  assert.equal(body.totals.cut, memory.total - memory.included)
+  assert.equal(body.checks.duplicateCount, 1)
+  assert.deepEqual(store.all().map((e) => e.exposures), before, 'preview must not count as exposure')
 })
 
 test('a write to a missing id is an error, not a silent no-op', async () => {
@@ -291,4 +362,100 @@ test('the default config keeps the budgets the README quotes', () => {
   assert.equal(DEFAULT_CONFIG.selfBudget, 100000)
   assert.equal(DEFAULT_CONFIG.idleMs, 30000)
   assert.equal(DEFAULT_CONFIG.routes, true)
+})
+
+/* -------------------------- consolidator model picker ----------------------- */
+
+test('the panel can read and write the consolidator model without a restart', async () => {
+  const { ctx, registered } = makeCtx()
+  const { service } = apply(ctx, { dataDir: tmpdir(), provider: 'cfg-p', model: 'cfg-m', routes: true })
+  const settings = route(registered, '/api/memory/settings', 'GET')
+
+  const before = await (await settings.fetch({})).json()
+  assert.equal(before.ok, true)
+  assert.deepEqual(before.saved, { provider: '', model: '' })
+  assert.deepEqual(before.effective, { provider: 'cfg-p', model: 'cfg-m', source: 'config' })
+
+  const saved = await (await settings.fetch({
+    method: 'POST',
+    json: async () => ({ provider: 'panel-p', model: 'panel-m' }),
+  })).json()
+  assert.equal(saved.ok, true)
+  assert.deepEqual(saved.effective, { provider: 'panel-p', model: 'panel-m', source: 'settings' })
+
+  // The claim is about the live process: the service reads the same file on the
+  // next call, without a reload and without a restart.
+  assert.deepEqual(service.consolidatorInfo(), { provider: 'panel-p', model: 'panel-m', source: 'settings' })
+  const after = await (await settings.fetch({})).json()
+  assert.deepEqual(after.saved, { provider: 'panel-p', model: 'panel-m' })
+})
+
+test('clearing the choice falls back to the install route', async () => {
+  const { ctx, registered } = makeCtx()
+  const { service } = apply(ctx, { dataDir: tmpdir(), provider: 'cfg-p', model: 'cfg-m', routes: true })
+  const settings = route(registered, '/api/memory/settings', 'GET')
+  await settings.fetch({ method: 'POST', json: async () => ({ provider: 'p', model: 'm' }) })
+  const cleared = await (await settings.fetch({
+    method: 'POST',
+    json: async () => ({ provider: '', model: '' }),
+  })).json()
+  assert.equal(cleared.ok, true)
+  assert.deepEqual(cleared.effective, { provider: 'cfg-p', model: 'cfg-m', source: 'config' })
+  assert.equal(service.settings.read().provider, '')
+})
+
+test('a half-configured model choice is refused', async () => {
+  const { ctx, registered } = makeCtx()
+  apply(ctx, { dataDir: tmpdir() })
+  const settings = route(registered, '/api/memory/settings', 'GET')
+  const res = await settings.fetch({ method: 'POST', json: async () => ({ provider: 'p', model: '' }) })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /together/)
+})
+
+test('the models route answers with an empty catalogue when the host offers none', async () => {
+  const { ctx, registered } = makeCtx()
+  apply(ctx, { dataDir: tmpdir() })
+  const models = route(registered, '/api/memory/models', 'GET')
+  const body = await (await models.fetch({})).json()
+  assert.equal(body.ok, true)
+  assert.deepEqual(body.providers, [], 'no llm service is an empty list, not an error')
+})
+
+/* ------------------------------- backup ---------------------------------- */
+
+test('the panel can export its archive and re-import it without duplicating anything', async () => {
+  const { ctx, registered } = makeCtx()
+  const { store } = apply(ctx, { dataDir: tmpdir() })
+  store.add({ content: '用户偏好简短回复', dim: '偏好' })
+  store.add({ content: 'hostA 是内网服务器', dim: '环境' })
+  store.setArchived(2, true)
+
+  const exp = route(registered, '/api/memory/export', 'GET')
+  const res = await exp.fetch({})
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-disposition'), /attachment; filename="dsh-memory-.*\.json"/)
+  const doc = await res.json()
+  assert.equal(doc.app, 'dsh-memory')
+  assert.equal(doc.entries.length, 2)
+  assert.equal(doc.entries.filter(e => e.archived).length, 1, 'the archive travels with the backup')
+
+  const imp = route(registered, '/api/memory/import', 'POST')
+  const again = await (await post(imp, doc)).json()
+  assert.equal(again.added, 0, 'importing the same archive adds nothing')
+  assert.equal(again.skipped, 2, 'both entries were recognised as duplicates')
+
+  const fresh = await (await post(imp, { entries: [{ content: '新的偏好', store: 'memory', dim: '偏好' }] })).json()
+  assert.equal(fresh.added, 1)
+  assert.equal(store.all().length, 3)
+})
+
+test('an import that is not a backup is refused instead of half-applied', async () => {
+  const { ctx, registered } = makeCtx()
+  const { store } = apply(ctx, { dataDir: tmpdir() })
+  const imp = route(registered, '/api/memory/import', 'POST')
+  const res = await post(imp, { hello: 'world' })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /entries/)
+  assert.equal(store.all().length, 0)
 })

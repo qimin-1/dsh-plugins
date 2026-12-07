@@ -25,7 +25,7 @@ export function buildOverview(graph) {
   const byId = new Map(nodes.map(n => [n.id, n]))
 
   // A host can be referenced by name OR by id: leaf nodes carry the host's id
-  // in `host` (e.g. "host:ali245"), while the host node's name is "ali245".
+  // in `host` (e.g. "host:relayA"), while the host node's name is "relayA".
   // Resolve both to one canonical bucket, or a host and its own services land
   // in two separate nodes (the duplicate-host bug seen on the real fleet).
   const hostNodeByName = new Map()

@@ -68,11 +68,18 @@ export class MemoryStore {
     this.progressFile = path.join(this.dir, 'progress.json')
     /** Entity cards: people, places, projects, techniques, conclusions, failures. */
     this.entityFile = path.join(this.dir, 'entities.json')
+    /**
+     * Soft-deleted entries and cards. A removal is a move into this file, not a
+     * sentence erased: it carries the whole record, so restoring is exact.
+     */
+    this.trashFile = path.join(this.dir, 'trash.json')
     /** mtime of the file as of our last read or write; see #reloadIfChanged. */
     this.stamp = null
     this.entityStamp = null
+    this.trashStamp = null
     this.data = this.#load()
     this.entityData = this.#loadEntities()
+    this.trashData = this.#loadTrash()
     /**
      * Exposure counters changed but have not been written yet.
      *
@@ -277,19 +284,31 @@ export class MemoryStore {
   }
 
   /**
-   * Remove an entry for real.
+   * Move an entry into the recycle bin.
    *
-   * Reachable only from the tools layer, which only calls it when the user
-   * asked. The consolidator has no path to this method: it is not imported
-   * there and the operation list it can return is exhausted by add/update/merge.
+   * The archive loses it — it stops being injected and stops appearing in the
+   * panel — but nothing is erased. The whole record, counters and flags
+   * included, lands in trash.json; `restoreTrash` puts the same id back, and
+   * only `purgeTrash` (the recycle bin's explicit button) is final.
+   *
+   * Reachable from the tools layer, which only calls it when the user asked.
+   * The consolidator has no path to this method: it is not imported there and
+   * the operation list it can return is exhausted by add/update/merge.
    */
   remove(id) {
+    this.#reloadIfChanged()
     const n = Number(id)
     const i = this.data.entries.findIndex(e => e.id === n)
     if (i < 0) return { ok: false, error: `no memory with id ${n}` }
     const [gone] = this.data.entries.splice(i, 1)
+    this.#reloadTrashIfChanged()
+    const rec = { trashId: this.trashData.nextId++, deletedAt: Date.now(), entry: gone }
+    this.trashData.entries.push(rec)
+    // Trash first: a crash between the two writes leaves the entry in both
+    // places, which is visible and repairable. The other order can lose it.
+    this.#saveTrash()
     this.#save()
-    return { ok: true, entry: gone }
+    return { ok: true, entry: gone, trashId: rec.trashId }
   }
 
   /** Set the pin flag; pinned entries sort first regardless of score. */
@@ -314,6 +333,144 @@ export class MemoryStore {
     e.archived = !!archived
     this.#save()
     return { ok: true, entry: e }
+  }
+
+  /**
+   * Everything the panel can show, in one document.
+   *
+   * Archived entries are included on purpose: a backup that silently drops the
+   * archive would make "restore" a lossy operation, and the archive is exactly
+   * where the older half of a long-running memory lives.
+   */
+  exportArchive() {
+    this.#reloadIfChanged()
+    this.#reloadEntitiesIfChanged()
+    return {
+      app: 'dsh-memory',
+      backupVersion: 1,
+      exportedAt: Date.now(),
+      entries: this.data.entries.map(e => ({ ...e })),
+      entities: this.entityData.entities.map(e => ({ ...e, attributes: { ...(e.attributes || {}) } })),
+    }
+  }
+
+  /**
+   * Merge a backup into this archive.
+   *
+   * Merge, not replace: an import is the operation people run when a machine
+   * died or a second install has facts this one lacks, and wiping the live
+   * archive first would turn a recovery into a second loss. Duplicates are
+   * skipped by exact store+content, including archived duplicates — re-adding a
+   * fact someone deliberately archived would silently undo that decision.
+   *
+   * Ids are never reused from the file; the next local id is assigned. Usage
+   * counters and timestamps are preserved because they are the only evidence of
+   * what was actually useful, but a malformed or future value falls back to a
+   * safe default instead of poisoning ranking.
+   */
+  importArchive(payload) {
+    const body = payload && typeof payload === 'object' ? payload : {}
+    this.#reloadIfChanged()
+    this.#reloadEntitiesIfChanged()
+
+    const rawEntries = Array.isArray(body.entries) ? body.entries.slice(0, IMPORT_MAX_ENTRIES) : []
+    const seen = new Set(this.data.entries.map(e => `${e.store}\u0000${String(e.content || '').trim()}`))
+    const now = Date.now()
+    let added = 0
+    let skipped = 0
+    let rejected = 0
+    for (const it of rawEntries) {
+      if (!it || typeof it !== 'object') { rejected += 1; continue }
+      const content = String(it.content == null ? '' : it.content).trim().slice(0, IMPORT_MAX_CONTENT)
+      if (!content) { rejected += 1; continue }
+      const st = isValidStore(it.store) ? it.store : inferStore(content)
+      const key = `${st}\u0000${content}`
+      if (seen.has(key)) { skipped += 1; continue }
+      seen.add(key)
+      const dim = normalizeFor(st, it.dim)
+      const importance = Number.isFinite(Number(it.importance))
+        ? Math.min(1, Math.max(0, Number(it.importance)))
+        : defaultImportance(dim)
+      const createdAt = Number.isFinite(Number(it.createdAt)) && Number(it.createdAt) > 0
+        ? Math.min(Number(it.createdAt), now)
+        : now
+      this.data.entries.push({
+        id: this.data.nextId++,
+        store: st,
+        dim,
+        content,
+        pinned: it.pinned === true,
+        importance,
+        recalls: nonNegativeInt(it.recalls),
+        exposures: nonNegativeInt(it.exposures),
+        createdAt,
+        lastRecalledAt: positiveTime(it.lastRecalledAt, now),
+        lastExposedAt: positiveTime(it.lastExposedAt, now),
+        archived: it.archived === true,
+        source: 'import',
+      })
+      added += 1
+    }
+    if (added > 0) this.#save()
+
+    const rawEntities = Array.isArray(body.entities) ? body.entities.slice(0, IMPORT_MAX_ENTITIES) : []
+    let entitiesAdded = 0
+    let entitiesMerged = 0
+    let attrsClipped = 0
+    for (const it of rawEntities) {
+      if (!it || typeof it !== 'object') { rejected += 1; continue }
+      const name = String(it.name == null ? '' : it.name).trim().slice(0, IMPORT_MAX_NAME)
+      if (!name) { rejected += 1; continue }
+      const type = normalizeEntityType(it.type)
+      let attrs = it.attributes && typeof it.attributes === 'object' && !Array.isArray(it.attributes)
+        ? it.attributes
+        : {}
+      if (JSON.stringify(attrs).length > IMPORT_MAX_ATTRS) {
+        // Keep the card and drop only the keys that do not fit. Losing the whole
+        // entity because one attribute block is large would make a restore
+        // silently incomplete — the card is the thing the panel shows.
+        const kept = {}
+        for (const [key, value] of Object.entries(attrs)) {
+          const next = { ...kept, [key]: value }
+          if (JSON.stringify(next).length > IMPORT_MAX_ATTRS) break
+          kept[key] = value
+        }
+        attrs = kept
+        attrsClipped += 1
+      }
+      const existing = this.entityData.entities.find(e => e.name === name)
+      if (existing) {
+        // Same rule as a live mention: a later source usually knows one more
+        // thing, not everything again.
+        existing.attributes = { ...existing.attributes, ...attrs }
+        existing.type = type
+        existing.updatedAt = now
+        entitiesMerged += 1
+      } else {
+        this.entityData.entities.push({
+          id: this.entityData.nextId++,
+          name,
+          type,
+          attributes: attrs,
+          useCount: nonNegativeInt(it.useCount),
+          createdAt: positiveTime(it.createdAt, now) || now,
+          updatedAt: positiveTime(it.updatedAt, now) || now,
+        })
+        entitiesAdded += 1
+      }
+    }
+    if (entitiesAdded + entitiesMerged > 0) this.#saveEntities()
+
+    return {
+      ok: true,
+      added,
+      skipped,
+      rejected,
+      entitiesAdded,
+      entitiesMerged,
+      attrsClipped,
+      total: this.data.entries.length,
+    }
   }
 
   /**
@@ -548,14 +705,145 @@ export class MemoryStore {
     return true
   }
 
-  /** Remove one entity card. Only reachable from the panel / explicit request. */
+  /** Move one entity card into the recycle bin. Only reachable from the panel / explicit request. */
   removeEntity(id) {
     this.#reloadEntitiesIfChanged()
     const at = this.entityData.entities.findIndex(x => x.id === Number(id))
     if (at < 0) return { ok: false, error: `no entity with id ${id}` }
     const [gone] = this.entityData.entities.splice(at, 1)
+    this.#reloadTrashIfChanged()
+    const rec = { trashId: this.trashData.nextId++, deletedAt: Date.now(), entity: gone }
+    this.trashData.entities.push(rec)
+    this.#saveTrash()
     this.#saveEntities()
-    return { ok: true, entity: gone }
+    return { ok: true, entity: gone, trashId: rec.trashId }
+  }
+
+  /* ------------------------------- recycle bin ------------------------------ */
+
+  #loadTrash() {
+    const raw = readJson(this.trashFile, null)
+    const doc = {
+      version: 1,
+      nextId: 1,
+      entries: raw && Array.isArray(raw.entries) ? raw.entries : [],
+      entities: raw && Array.isArray(raw.entities) ? raw.entities : [],
+    }
+    doc.entries = doc.entries.filter(r => r && r.entry && typeof r.entry === 'object')
+    doc.entities = doc.entities.filter(r => r && r.entity && typeof r.entity === 'object')
+    const all = [...doc.entries, ...doc.entities]
+    let maxId = 0
+    for (const rec of all) {
+      const n = Number(rec.trashId)
+      if (n > 0) { rec.trashId = n; if (n > maxId) maxId = n }
+    }
+    doc.nextId = Math.max(Number(raw && raw.nextId) || 1, maxId + 1)
+    for (const rec of all) {
+      if (!(Number(rec.trashId) > 0)) rec.trashId = doc.nextId++
+      rec.deletedAt = Number.isFinite(rec.deletedAt) ? rec.deletedAt : 0
+    }
+    return doc
+  }
+
+  #reloadTrashIfChanged() {
+    let mtime = null
+    try { mtime = fs.statSync(this.trashFile).mtimeMs } catch { this.trashStamp = null; return }
+    if (this.trashStamp === null) { this.trashStamp = mtime; return }
+    if (mtime === this.trashStamp) return
+    this.trashStamp = mtime
+    this.trashData = this.#loadTrash()
+  }
+
+  #saveTrash() {
+    writeJson(this.trashFile, this.trashData)
+    try { this.trashStamp = fs.statSync(this.trashFile).mtimeMs } catch { this.trashStamp = null }
+  }
+
+  /** Everything currently in the recycle bin, newest first. */
+  listTrash() {
+    this.#reloadTrashIfChanged()
+    const entries = this.trashData.entries.map(r => ({
+      trashId: r.trashId,
+      deletedAt: r.deletedAt,
+      entry: { ...r.entry },
+    })).sort((a, b) => b.deletedAt - a.deletedAt)
+    const entities = this.trashData.entities.map(r => ({
+      trashId: r.trashId,
+      deletedAt: r.deletedAt,
+      entity: { ...r.entity, attributes: { ...(r.entity.attributes || {}) } },
+    })).sort((a, b) => b.deletedAt - a.deletedAt)
+    return { entries, entities, total: entries.length + entities.length }
+  }
+
+  /** Put a trashed record back, with its original id when that id is still free. */
+  restoreTrash(kind, trashId) {
+    this.#reloadIfChanged()
+    this.#reloadEntitiesIfChanged()
+    this.#reloadTrashIfChanged()
+    const bucket = String(kind) === 'entity' ? 'entities' : 'entries'
+    const at = this.trashData[bucket].findIndex(r => r.trashId === Number(trashId))
+    if (at < 0) {
+      return { ok: false, error: `no ${bucket === 'entities' ? 'entity' : 'entry'} in the recycle bin with id ${trashId}` }
+    }
+    const rec = this.trashData[bucket][at]
+    // Restore into the live store first. A crash before the trash write leaves
+    // a visible duplicate, not a silent loss.
+    if (bucket === 'entities') {
+      if (this.entityData.entities.some(e => e.id === rec.entity.id)) rec.entity.id = this.entityData.nextId++
+      this.entityData.entities.push(rec.entity)
+      this.#saveEntities()
+    } else {
+      if (this.data.entries.some(e => e.id === rec.entry.id)) rec.entry.id = this.data.nextId++
+      this.data.entries.push(rec.entry)
+      this.#save()
+    }
+    this.trashData[bucket].splice(at, 1)
+    this.#saveTrash()
+    return bucket === 'entities' ? { ok: true, entity: rec.entity } : { ok: true, entry: rec.entry }
+  }
+
+  /** Erase one trashed record for good. Only the recycle bin's explicit action calls this. */
+  purgeTrash(kind, trashId) {
+    this.#reloadTrashIfChanged()
+    const bucket = String(kind) === 'entity' ? 'entities' : 'entries'
+    const at = this.trashData[bucket].findIndex(r => r.trashId === Number(trashId))
+    if (at < 0) {
+      return { ok: false, error: `no ${bucket === 'entities' ? 'entity' : 'entry'} in the recycle bin with id ${trashId}` }
+    }
+    const [gone] = this.trashData[bucket].splice(at, 1)
+    this.#saveTrash()
+    return { ok: true, trashId: gone.trashId, entry: gone.entry, entity: gone.entity }
+  }
+
+  /** Erase the whole bin, or one half of it. */
+  emptyTrash(kind) {
+    this.#reloadTrashIfChanged()
+    const which = String(kind || '')
+    const removed = { entries: 0, entities: 0 }
+    if (which === 'entity' || which === 'entities') {
+      removed.entities = this.trashData.entities.length
+      this.trashData.entities = []
+    } else if (which === 'entry' || which === 'entries') {
+      removed.entries = this.trashData.entries.length
+      this.trashData.entries = []
+    } else {
+      removed.entries = this.trashData.entries.length
+      removed.entities = this.trashData.entities.length
+      this.trashData.entries = []
+      this.trashData.entities = []
+    }
+    this.#saveTrash()
+    return { ok: true, removed }
+  }
+
+  /** Counts for the panel's badge. */
+  trashStats() {
+    this.#reloadTrashIfChanged()
+    return {
+      entries: this.trashData.entries.length,
+      entities: this.trashData.entities.length,
+      total: this.trashData.entries.length + this.trashData.entities.length,
+    }
   }
 
   /** Entity counts for the status block. */
@@ -603,6 +891,31 @@ export class MemoryStore {
       updatedAt: this.data.meta.updatedAt,
     }
   }
+}
+
+/**
+ * Limits for an imported document.
+ *
+ * An import is the one write path that receives a whole file from outside, so
+ * it needs its own ceilings: a wrong file should be refused or trimmed, not be
+ * allowed to turn one bad upload into an archive the prompt block can no longer
+ * fit.
+ */
+export const IMPORT_MAX_ENTRIES = 10000
+export const IMPORT_MAX_ENTITIES = 5000
+export const IMPORT_MAX_CONTENT = 4000
+export const IMPORT_MAX_NAME = 200
+export const IMPORT_MAX_ATTRS = 16000
+
+function nonNegativeInt(value) {
+  const n = Math.floor(Number(value))
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 1_000_000_000) : 0
+}
+
+/** A timestamp that is positive and not in the future; 0 means "never". */
+function positiveTime(value, now) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.min(n, now) : 0
 }
 
 /**

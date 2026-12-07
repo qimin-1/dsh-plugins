@@ -14,7 +14,27 @@
  * service is a first-class node rather than a note, and a tunnel that dials a
  * relay ip becomes a real edge to that relay's host node.
  */
+import { createHash } from 'node:crypto'
+
 const TYPE_ORDER = ['host', 'service', 'port', 'tunnel', 'relay', 'domain', 'cert', 'endpoint', 'agent', 'keyref', 'note']
+
+/**
+ * A stable content revision of the graph's structural identity (design doc
+ * §9.1/§9.3: an orchestrator binds a Mandate to a snapshot and must detect when
+ * reality drifted underneath it). Hashed over sorted node `id|type` and edge
+ * `from|type|to|hard` only — volatile attrs (uptime, pid, expiresInDays) are
+ * excluded on purpose, so a rescan that changes nothing structural keeps the
+ * same revision, while any added/removed/rewired entity changes it. Pure.
+ */
+export function graphRevision(graph) {
+  const nodes = (graph?.nodes || []).map(n => `${n.id}|${n.type}`).sort()
+  const edges = (graph?.edges || []).map(e => `${e.from}|${e.type}|${e.to}|${e.hard ? 1 : 0}`).sort()
+  const h = createHash('sha256')
+  h.update(nodes.join('\n'))
+  h.update('\n--edges--\n')
+  h.update(edges.join('\n'))
+  return h.digest('hex').slice(0, 16)
+}
 
 function hostId(name) {
   return `host:${name}`
@@ -111,7 +131,7 @@ export function buildGraph(state, declared = {}, options = {}) {
       source: 'scan',
       attrs: {
         alias: local.alias,
-        // the addresses this machine answers to, so "is 192.168.0.105 in the
+        // the addresses this machine answers to, so "is 192.0.2.12 in the
         // graph?" is answered by the host node itself
         addrs: local.ips || [],
         os: local.os,
@@ -312,7 +332,7 @@ export function buildGraph(state, declared = {}, options = {}) {
       // the graph", and it is an attribute rather than a node so that the graph
       // stays the size of the fleet.
       if (ignored.length) me.attrs.ignoredHosts = ignored.map(r => r.alias || r.host)
-      // which file decided that list: "why is hk not in the graph" has to have
+      // which file decided that list: "why is relayB not in the graph" has to have
       // an answer on the node itself, not in a log
       if (state?.sshConfig) me.attrs.sshConfig = state.sshConfig
     }

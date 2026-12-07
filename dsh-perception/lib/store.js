@@ -16,7 +16,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { FRAMEWORK_TEXT, FRAMEWORK_TITLE } from './framework.js'
+import { FRAMEWORK_TEXT, FRAMEWORK_TITLE, FRAMEWORK_MARKER } from './framework.js'
 
 const DATA_VERSION = 1
 
@@ -67,8 +67,45 @@ export class PerceptionStore {
       ? path.resolve(options.dataDir)
       : path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'perception')
     this.file = path.join(this.dir, 'tree.json')
+    this.stamp = null
     this.state = this.#load()
+    this.#stampNow()
     this.#ensureFramework()
+  }
+
+  #stampNow() {
+    try {
+      const st = fs.statSync(this.file)
+      // Size as well as mtime: filesystems with coarse timestamps (and two
+      // writes inside the same tick) would otherwise look unchanged.
+      this.stamp = `${st.mtimeMs}:${st.size}`
+    } catch { this.stamp = null }
+  }
+
+  /**
+   * Reload when the file changed underneath us.
+   *
+   * The plugin used to read once at construction and serve that copy forever.
+   * An external writer (a one-off import, a hand edit, a backup restore) then
+   * disappeared from the panel and, worse, was overwritten by the next panel
+   * write. One stat per read keeps the "single writer" assumption from turning
+   * into "the last writer wins".
+   */
+  #reloadIfChanged() {
+    let stamp = null
+    try {
+      const st = fs.statSync(this.file)
+      stamp = `${st.mtimeMs}:${st.size}`
+    } catch {
+      // A missing file is not an instruction to forget: keep what we have and
+      // let the next real write recreate it.
+      this.stamp = null
+      return
+    }
+    if (this.stamp === null) { this.stamp = stamp; return }
+    if (stamp === this.stamp) return
+    this.stamp = stamp
+    this.state = this.#load()
   }
 
   #load() {
@@ -84,11 +121,32 @@ export class PerceptionStore {
     const tmp = `${this.file}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), 'utf8')
     fs.renameSync(tmp, this.file)
+    this.#stampNow()
   }
 
   #ensureFramework() {
     const existing = this.state.nodes.find(n => n.parentId === 0 && String(n.title || '').trim() === FRAMEWORK_TITLE)
-    if (existing) return existing.id
+    if (existing) {
+      // A shipped standard revision (v1 phone -> v2 server -> v3 neutral) is the
+      // one sanctioned way this fixed node's text changes: once, keyed by the
+      // version marker, with each old text kept beside the data under its own
+      // version name so no edition is ever lost.
+      const old = String(existing.content || '')
+      if (!old.includes(FRAMEWORK_MARKER)) {
+        const found = old.match(/Universal Framework v(\d+(?:\.\d+)?)/)
+        // Major version only, so a v1.0 tree and the backup written by the
+        // earlier hardcoded migration share one name.
+        const major = found ? found[1].split('.')[0] : '0'
+        const backup = path.join(this.dir, `framework.v${major}.bak.txt`)
+        try {
+          if (!fs.existsSync(backup)) fs.writeFileSync(backup, old, 'utf8')
+        } catch { /* a missing backup must not block the revision */ }
+        existing.content = FRAMEWORK_TEXT
+        existing.updatedAt = now()
+        this.#persist()
+      }
+      return existing.id
+    }
     const node = {
       id: this.state.nextNodeId++,
       parentId: 0,
@@ -108,24 +166,29 @@ export class PerceptionStore {
   }
 
   frameworkId() {
+    this.#reloadIfChanged()
     const n = this.state.nodes.find(x => x.parentId === 0 && String(x.title || '').trim() === FRAMEWORK_TITLE)
     return n ? n.id : 0
   }
 
   list() {
+    this.#reloadIfChanged()
     return this.state.nodes.slice().sort((a, b) => a.id - b.id)
   }
 
   get(id) {
+    this.#reloadIfChanged()
     const n = this.state.nodes.find(x => x.id === Number(id))
     return n || null
   }
 
   children(id) {
+    this.#reloadIfChanged()
     return this.state.nodes.filter(n => n.parentId === Number(id)).sort((a, b) => a.id - b.id)
   }
 
   pathOf(id) {
+    this.#reloadIfChanged()
     const byId = new Map(this.state.nodes.map(n => [n.id, n]))
     const parts = []
     let cur = Number(id)
@@ -139,6 +202,7 @@ export class PerceptionStore {
   }
 
   subtreeIds(id) {
+    this.#reloadIfChanged()
     const out = []
     const walk = (pid) => {
       const n = this.get(pid)
@@ -155,6 +219,7 @@ export class PerceptionStore {
   }
 
   add(parentId, title, content) {
+    this.#reloadIfChanged()
     const pid = Number(parentId) || 0
     const cleanTitle = String(title || '').trim()
     if (!cleanTitle) throw new Error('title is required')
@@ -250,6 +315,7 @@ export class PerceptionStore {
   }
 
   listArchive(limit = 20, offset = 0) {
+    this.#reloadIfChanged()
     const rows = this.state.archive
       .slice()
       .sort((a, b) => (b.deletedAt - a.deletedAt) || (b.id - a.id))
@@ -259,6 +325,7 @@ export class PerceptionStore {
   }
 
   getArchive(id) {
+    this.#reloadIfChanged()
     return this.state.archive.find(a => a.id === Number(id)) || null
   }
 
@@ -304,6 +371,7 @@ export class PerceptionStore {
   }
 
   search(query, limit = 50) {
+    this.#reloadIfChanged()
     const q = String(query || '').trim().toLowerCase()
     if (!q) return []
     const out = []
@@ -331,6 +399,7 @@ export class PerceptionStore {
    * @returns {{text:string, shown:number, total:number, tokens:number, truncated:boolean, hidden:number, frameworkId:number}}
    */
   skeleton(options = {}) {
+    this.#reloadIfChanged()
     const maxNodes = Math.max(1, Number(options.maxNodes) || 5000)
     const budget = Math.max(200, Number(options.budgetTokens) || 20000)
     const lines = []
@@ -368,6 +437,7 @@ export class PerceptionStore {
   }
 
   stats() {
+    this.#reloadIfChanged()
     let lastModified = 0
     for (const n of this.state.nodes) lastModified = Math.max(lastModified, Number(n.updatedAt) || 0)
     return {

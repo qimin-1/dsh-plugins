@@ -13,6 +13,7 @@ import {
   listLocalUnitFiles, collectUnitServices, collectAgents, collectAgentBinaries,
   mergeAgentBinaries, parseSsListen, parseCgroupSnapshot, readRootFacts,
   applyRootFacts, mergeSnapshotAgents, annotateLocalOnlyAgents,
+  NGINX_DIRS, nginxDirsOrDefault, collectNginxProxies,
 } from '../lib/collect.js'
 
 /* ------------------------------ /proc/net/tcp ------------------------------ */
@@ -76,22 +77,22 @@ addr = "0.0.0.0"
 
 test('parseSshConfig reads aliases and skips wildcard blocks', () => {
   const cfg = `
-Host lan105
-  HostName 192.168.0.105
+Host laptopA
+  HostName 192.0.2.12
   Port 22
-  User linyuan
+  User user
 
 Host *
   ServerAliveInterval 30
 
-Host hk
+Host relayB
   HostName 198.51.100.14
   Port 2222
 `
   const hosts = parseSshConfig(cfg)
   assert.equal(hosts.length, 2)
-  assert.deepEqual(hosts[0], { alias: 'lan105', hostname: '192.168.0.105', port: 22 })
-  assert.deepEqual(hosts[1], { alias: 'hk', hostname: '198.51.100.14', port: 2222 })
+  assert.deepEqual(hosts[0], { alias: 'laptopA', hostname: '192.0.2.12', port: 22 })
+  assert.deepEqual(hosts[1], { alias: 'relayB', hostname: '198.51.100.14', port: 2222 })
 })
 
 test('an explicit ssh config wins, and one that cannot be read says so', () => {
@@ -101,7 +102,7 @@ test('an explicit ssh config wins, and one that cannot be read says so', () => {
   const dir = fs.mkdtempSync(path.join(os.homedir(), '.depgraph-ssh-'))
   try {
     const mine = path.join(dir, 'config')
-    fs.writeFileSync(mine, 'Host hk\n  HostName 1.2.3.4\n')
+    fs.writeFileSync(mine, 'Host relayB\n  HostName 1.2.3.4\n')
     assert.equal(pickSshConfig(mine, dir), path.resolve(mine))
 
     const home = path.join(dir, 'home')
@@ -120,32 +121,32 @@ test('an explicit ssh config wins, and one that cannot be read says so', () => {
 })
 
 test('a host profile annotates a known host and adds one the list never had', () => {
-  const hosts = [{ alias: 'hk', hostname: '1.1.1.1', port: 22 }]
+  const hosts = [{ alias: 'relayB', hostname: '1.1.1.1', port: 22 }]
   const merged = mergeHostProfiles(hosts, {
-    hk: { intermittent: true, note: '按需开机' },
-    desktop: { addr: '192.168.0.104', intermittent: true, note: '台式机，随时关机' },
+    relayB: { intermittent: true, note: '按需开机' },
+    desktop: { addr: '192.0.2.11', intermittent: true, note: '台式机，随时关机' },
     useless: { note: '没有地址，进不了图' },
   })
   assert.equal(merged.length, 2, 'an entry with no address cannot be a host')
-  const hk = merged.find(h => h.alias === 'hk')
-  assert.equal(hk.intermittent, true)
-  assert.equal(hk.note, '按需开机')
+  const relayB = merged.find(h => h.alias === 'relayB')
+  assert.equal(relayB.intermittent, true)
+  assert.equal(relayB.note, '按需开机')
   const desktop = merged.find(h => h.alias === 'desktop')
-  assert.equal(desktop.hostname, '192.168.0.104')
+  assert.equal(desktop.hostname, '192.0.2.11')
   assert.equal(desktop.port, 22)
   assert.equal(desktop.intermittent, true)
 })
 
 test('reachability keeps the intermittent flag so nothing downstream calls it a fault', async () => {
   const rows = await collectReachability([
-    { alias: 'hk', hostname: '1.1.1.1', port: 22 },
-    { alias: 'desktop', hostname: '192.168.0.104', port: 22, intermittent: true, note: '随时关机' },
+    { alias: 'relayB', hostname: '1.1.1.1', port: 22 },
+    { alias: 'desktop', hostname: '192.0.2.11', port: 22, intermittent: true, note: '随时关机' },
   ], async host => host === '1.1.1.1')
   const desktop = rows.find(r => r.alias === 'desktop')
   assert.equal(desktop.reachable, false)
   assert.equal(desktop.intermittent, true)
   assert.equal(desktop.note, '随时关机')
-  assert.equal(rows.find(r => r.alias === 'hk').intermittent, undefined)
+  assert.equal(rows.find(r => r.alias === 'relayB').intermittent, undefined)
 })
 
 /* --------------------------------- nginx ---------------------------------- */
@@ -195,7 +196,7 @@ server {
 /* -------------------------------- secrets --------------------------------- */
 
 test('looksSecret spots prefixed and high-entropy values', () => {
-  assert.equal(looksSecret('sk-proj-abcdefghijklmnop'), true)
+  assert.equal(looksSecret('sk-test-placeholder'), true)
   assert.equal(looksSecret('bearer abc'), true)
   assert.equal(looksSecret('aBcD1234-_.aBcD1234-_.aBcD1234-_'), true, '32 opaque chars')
   assert.equal(looksSecret('https://api.example.com/v1'), false, 'a url is not a secret')
@@ -211,7 +212,7 @@ test('sanitizeUrl masks long opaque path segments but keeps host and port', () =
 })
 
 test('extractBinding never echoes a token that appears in the config', () => {
-  const secret = 'sk-9fQ2mZ8pR4tW6yB1nC3vX5kL7jH0gD2sA4'
+  const secret = 'sk-test-not-a-real-key'
   const text = `
     base_url = "https://relay.example.com/v1"
     api_key = "${secret}"
@@ -454,4 +455,43 @@ test('an agent with a config but no endpoint in it says so instead of looking br
   assert.match(out[0].note, /没有远端接入点/, 'an empty binding is a fact, not a gap')
   assert.equal(out[1].note, undefined, 'an agent with a URL needs no explanation')
   assert.equal(out[2].note, '只找到程序本体', 'the existing note wins over the generic one')
+})
+
+/* --------------------- nginxDirs empty-array fallback --------------------- */
+
+test('an empty nginxDirs falls back to the defaults instead of collecting nothing', () => {
+  // Regression: [] is truthy, so `dirs || NGINX_DIRS` kept [] and the nginx
+  // vhosts silently disappeared from the graph (butler drift ticket 888a8f55).
+  assert.equal(nginxDirsOrDefault([]), NGINX_DIRS)
+  assert.equal(nginxDirsOrDefault(undefined), NGINX_DIRS)
+  assert.equal(nginxDirsOrDefault(null), NGINX_DIRS)
+  const custom = ['/opt/nginx/conf.d']
+  assert.equal(nginxDirsOrDefault(custom), custom, 'a non-empty list is kept as-is')
+})
+
+test('scan wiring: empty nginxDirs collects the same proxies as unset', () => {
+  const host = { id: 'host:test', hostname: 'test' }
+  const viaEmpty = collectNginxProxies(host, nginxDirsOrDefault([]))
+  const viaUnset = collectNginxProxies(host, undefined)
+  assert.deepEqual(viaEmpty, viaUnset, 'the fixed wiring matches the default path on any machine')
+})
+
+test('a custom nginx dir still collects its vhosts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nginx-dirs-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'demo.conf'), [
+      'server {',
+      '  listen 8086;',
+      '  server_name demo.example;',
+      '  location / { proxy_pass http://127.0.0.1:9000; }',
+      '}',
+    ].join('\n'))
+    const host = { id: 'host:test', hostname: 'test' }
+    const found = collectNginxProxies(host, nginxDirsOrDefault([dir]))
+    assert.equal(found.length, 1)
+    assert.equal(found[0].frontPort, 8086)
+    assert.equal(found[0].targetPort, 9000)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

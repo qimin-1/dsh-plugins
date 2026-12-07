@@ -24,7 +24,7 @@ test('tool exposes seven actions and tree/read/add/update', async () => {
   assert.equal(add.success, true)
   assert.ok(add.filing_standard && add.filing_standard.includes('Universal Framework'))
 
-  const child = await tool.execute({ action: 'add', parent: add.id, title: '微信', content: '- type: object' })
+  const child = await tool.execute({ action: 'add', parent: add.id, title: 'WX', content: '- type: object' })
   assert.equal(child.success, true)
 
   const read = await tool.execute({ action: 'read', id: child.id })
@@ -39,7 +39,7 @@ test('tool exposes seven actions and tree/read/add/update', async () => {
 test('tool delete archives and restore returns nodes', async () => {
   const { tool } = setup()
   const add = await tool.execute({ action: 'add', parent: 0, title: 'persons', content: '' })
-  await tool.execute({ action: 'add', parent: add.id, title: '张三', content: '' })
+  await tool.execute({ action: 'add', parent: add.id, title: 'Morgan', content: '' })
   const del = await tool.execute({ action: 'delete', id: add.id })
   assert.equal(del.deleted_nodes, 2)
   const list = await tool.execute({ action: 'archive' })
@@ -55,4 +55,15 @@ test('tool rejects framework edits', async () => {
   assert.equal(upd.success, false)
   const del = await tool.execute({ action: 'delete', id: fid })
   assert.equal(del.success, false)
+})
+
+test('top-level add names the neutral domain hints and attaches the v3 standard', async () => {
+  const { tool } = setup()
+  const add = await tool.execute({ action: 'add', parent: 0, title: 'hosts', content: '' })
+  assert.equal(add.success, true)
+  assert.match(add.filing_standard_note, /hosts \/ services \/ projects/)
+  assert.match(add.filing_standard_note, /scaffolding, not a closed set/)
+  assert.match(add.filing_standard, /v3\.0/)
+  assert.match(tool.description, /Never write a password, token or private key/)
+  assert.match(tool.description, /never create a node just because an example shows one/)
 })

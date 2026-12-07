@@ -33,6 +33,8 @@ The optimization docs this plugin was reviewed against also describe a far large
 
 What the docs ask for that *does* fit a plugin — logical identity, an impact engine, change rehearsal, a deterministic gate, choice memory with convention promotion, a residual-relation classifier, and a 3D view — is already implemented. The 1.8.0 pass fixed the defects found by auditing that implementation against the docs and the official plugin tutorial (see CHANGELOG), rather than rebuilding it. The 1.9.0 pass added the doc-aligned pieces that fit the same boundary: pre-publish secret/structure validation, result-based demotion of conventions (feedback), a graph-freshness guard, per-step verify/rollback guidance with a handling order, a rollback-verified report flag, a host-clustering overview projection, and the frontend to surface them (gate markers on nodes, a quality panel, an overview/full toggle, convention feedback buttons). Still out of scope: a minimal-change-set *search* (it needs a goal specification the plugin does not have), a full drill-down layout engine, risk-semantics edges, and scoped conventions.
 
+The 1.10.0 pass reads a third document — *Super-agent + dependency sandbox: an automated personal butler* — which casts depgraph as the "reality base" under an orchestrator. It does only what that document's §8.2 itself recommends ("add the missing structured fields"), turning depgraph into a **contract base an upper-layer butler can call**: ① an **event source** (`lib/events.js` + the `events` tool action + `/api/depgraph/events` + an Events panel + `ctx.emit('depgraph/event')`) — each scan's proved changes become structured, idempotent candidate events (observe mode, never auto-executed); ② **graph_revision** — a content hash of the graph's structural identity, carried in every return so an orchestrator can bind a mandate to a snapshot and detect drift; ③ **resource touches** — plan/gate expose the read/write logical-node set a future executor would lock. The Super-agent orchestration backbone, a unified executor with auto-write, laya as an autonomy arbiter, and *enforcement* of resource locks remain out of scope (separate projects / safety red lines).
+
 ## What it scans
 
 On this machine: no subprocesses, no shelling out, no `ps`/`netstat`/`ss` — everything is read from the kernel and from config files:
@@ -113,7 +115,7 @@ Host nodes carry a `status`: `local`, `remote` (scanned), `reachable` (answers b
 
 Everything else — a record that neither answers nor is declared nor is referenced — gets no node. It is still *named*: the local node lists it under `ignoredHosts`, so "why is that server not in the graph?" has an answer on the node itself. Without this, a fleet of six machines read as twenty, and ten entries that had been dead for months were drawn as grey dots and counted as outages every single round.
 
-This machine's own ssh aliases are not machines either. An alias whose address is one of our own ips (`host:lan105` for `host:linyuan-G3-3579`, say) is merged into the local node as `sshAliases` instead of becoming an edgeless twin, and any edge naming that alias or ip now lands on the local node.
+This machine's own ssh aliases are not machines either. An alias whose address is one of our own ips (`host:laptopA` for `host:workstation`, say) is merged into the local node as `sshAliases` instead of becoming an edgeless twin, and any edge naming that alias or ip now lands on the local node.
 
 **Machines that are off on purpose** (`intermittent: true` in `hostProfiles`, say a desktop that gets switched off) still enter the graph and keep their edges, but are never counted as an outage: the local node lists them under `intermittentHosts` and the prompt says `会关机 N（…）` separately. A machine that is off by design should not read as a fault every day, and the relations it holds are real — the two facts have to be counted apart, not chosen between.
 
@@ -164,7 +166,7 @@ A rehearsal predicts **scope only**: how relations would change, not that the se
 
 ### The tool
 
-One tool, ten actions:
+One tool, eleven actions:
 
 ```
 depgraph(action="impact", id="svc:host/dsh-web")   # what breaks if this changes
@@ -177,6 +179,7 @@ depgraph(action="classify")                        # a model's opinion on the re
 depgraph(action="query", q="dsh")                  # find entities, or read one with its relations
 depgraph(action="scan")                            # re-scan the machine now, return the diff
 depgraph(action="diff")                            # what changed since the last scan
+depgraph(action="events", severity="critical")     # the structured change-event feed (observe mode)
 ```
 
 `impact` returns `risk`, `hard_effects`, `guessed_effects` and `depends_on` as structured fields, plus a rendered text block, and a `stale` flag when the graph is old. `plan` returns `summary`, `risk`, `newly_affected`, `no_longer_affected`, `breaks`, per-step `steps` (verify / rollback suggestions) and a `handling_order`, plus a rendered text block. Guesses are never mixed into facts. `gate` runs the same rehearsal and translates it into a verdict — `block` (the rehearsal breaks hard links or reaches agents/endpoints), `warn` (downstream needs reconfiguration), `pass`; it never executes anything, and a stale graph adds an advisory `stale-graph` finding without flipping a safe verdict. `ask` turns that same rehearsal into numbered questions handed to the host's own answerer (`ctx.userQuestions`); when the host cannot ask — headless, a delegated child agent, a non-DSH host — the questions come back for the caller to render in chat, and **nothing is recorded for a question nobody answered**. `decide` appends one user choice to `decisions.jsonl` and reports whether a convention just formed. `feedback` records how a choice turned out (`ok` / `bad`): a bad outcome suspends the matching convention (result-based demotion), a later good one rehabilitates it — demotion only, never execution.
@@ -199,6 +202,31 @@ The prompt is the *reminder*; the tool is the *mechanism*. A rule that only exis
 ### The diff
 
 Each scan diffs against the previous graph, ignoring volatile attributes (pid, uptime, disk usage, cert expiry countdown, reachability) so a rescan does not cry wolf. Real changes are reported as added / removed / changed / edges added / edges removed. The compact diff is persisted, so the page can show "what changed" after a reload.
+
+### The event source (1.10.0)
+
+The diff is prose for a human; an orchestrator needs a machine-readable contract. After every scan, `lib/events.js` derives a stream of **structured, idempotent events** from what the scan already proved (the diff + the deterministic audit + freshness) and appends them to `events.jsonl`:
+
+```json
+{
+  "event_id": "stable hash of source|node|type|change-digest",
+  "event_type": "cert_expiring",
+  "logical_node_id": "cert:ds.example/cert",
+  "graph_revision": "a1b2c3d4e5f6a7b8",
+  "observed_at": 1795423434727,
+  "severity": "critical",
+  "evidence": ["证书 … 只剩 3 天"],
+  "recommended_action": "renew_certificate",
+  "source": "depgraph"
+}
+```
+
+Twelve event types cover the butler document's first batch (§9.1): `cert_expiring`, `dangling_ref`, `port_conflict`, `hard_link_broken`, `config_drift`, `graph_stale`, `scan_failed`, `entity_added`, `entity_removed`, `entity_changed`, `relation_added`, `relation_removed`. The same condition polled twice yields the same `event_id`, so it is stored once; the feed is capped (default 2000, `events.cap`) and a torn line is skipped, never fatal. Each genuinely new event is also announced on the cordis seam `ctx.emit('depgraph/event', e)` (tutorial ch.4), so an in-process bridge can `ctx.on('depgraph/event', …)` without polling. Read it back with `depgraph(action="events")` (filters: `event_type`, `severity`, `node`, `since`, `limit`), `GET /api/depgraph/events`, or the page's **Events** panel. **Observe mode**: an event is a candidate for an orchestrator to turn into a Ticket — the plugin never executes anything because of it. Evidence is redacted token-by-token so a secret quoted inside a sentence never leaks.
+
+Two more structured fields ride along for the same consumer:
+
+- **`graph_revision`** — `graphRevision(graph)` hashes the sorted node `id|type` and edge `from|type|to|hard` (volatile attrs excluded), so an unchanged structure keeps the same revision and any drift changes it. It is carried in `graph`/`meta` and every structural return, letting a caller bind a mandate to the exact snapshot it reasoned on.
+- **`touches {writes, reads}`** — `plan`/`gate` expose the logical-node ids a change directly modifies (`writes`) and the downstream casualties a verifier must re-check (`reads`). A future executor uses these as resource-lock keys: tasks whose writes intersect serialize; read-only diagnosis runs in parallel. depgraph exposes the set; it does not enforce the lock.
 
 ## The gate (laya) and choice memory
 
@@ -265,6 +293,7 @@ A full-page canvas view, self-drawn — no graphics library, no CSS framework, n
 - **声明 / Declared** (toolbar): a form over `declared.json` — two tabs, entities and relations, with dropdowns fed from the graph's entity ids so nobody hand-writes JSON. Saving rebuilds the graph immediately, so a relation no scan can see ("this tunnel exists for that purpose") shows up with its source marked 人工声明.
 - **预演 / Rehearse** (toolbar): pick a change (take down / repoint / unlink / link) and a target, get the scope prediction; every affected item is clickable — it closes the panel and selects that node. On a phone both panels become bottom sheets, and each field carries its own small label.
 - **选择记忆 / Choice memory** (toolbar): the conventions the user has let the system repeat and the most recent answers from `decisions.jsonl`. Nodes carrying decision history wear a faint gold ring in the graph.
+- **事件 / Events** (toolbar, 1.10.0): the structured change-event feed in observe mode — severity filter chips, expandable evidence, the graph revision, and a badge counting critical+warning events. Candidates for an orchestrator, never auto-executed. The top bar also shows the short `rev` code.
 
 Entry point: **sidebar → 更多 (⋯) → 依赖沙盒**.
 
@@ -300,7 +329,8 @@ The plugin writes to `$DSH_HOME/depgraph/` (default `~/.dsh/depgraph/`):
 | `graph.json` | The derived nodes and edges (always rebuilt from `state.json` + `declared.json`) |
 | `snapshots.json` | The previous graph, kept only to compute the diff |
 | `declared.json` | The hand-written layer |
-| `meta.json` | Last scan time, duration, scan count, last error, last diff |
+| `meta.json` | Last scan time, duration, scan count, last error, last diff, `revision` |
+| `events.jsonl` | The structured change-event feed (append-only, deduped by `event_id`, capped) |
 
 ## Configuration
 
@@ -318,7 +348,7 @@ Via `cordis.patch.yml`:
         hostAlias: ''            # label for this host in the UI
         hostProfiles:            # hand-written facts about hosts (optional)
           desktop:               # a machine missing from the list still enters, given an address
-            addr: '192.168.0.104'
+            addr: '192.0.2.11'
             intermittent: true   # off on purpose: never counted as an outage
             note: desktop, switched off when idle
         remoteScan:              # scan remote hosts, not just probe them

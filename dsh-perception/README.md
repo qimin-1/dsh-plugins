@@ -9,8 +9,8 @@
 
 | 部分 | 行为 |
 |---|---|
-| `_framework` 节点 | 建树时自动种入，存《感知档案通用框架 v1.0》全文，**全体只读**（不可改名 / 删除 / 挂子节点） |
-| 系统提示词 | 每轮注入标题骨架 `#1 _framework` `#2 apps` …，超出预算时**显式**追加 `… (+N more nodes not shown here …)`，从不静默截断 |
+| `_framework` 节点 | 建树时自动种入，存《感知档案通用框架 v3.0（环境中性）》全文，**全体只读**（不可改名 / 删除 / 挂子节点）；旧版树在首次加载时**一次性换代**，每代原文留在数据目录 `framework.v<主版本>.bak.txt` |
+| 系统提示词 | 每轮注入标题骨架 `#1 _framework` `#2 hosts` …，超出预算时**显式**追加 `… (+N more nodes not shown here …)`，从不静默截断 |
 | `perception` 工具 | 7 个动作：`tree` / `read` / `add` / `update` / `delete` / `archive` / `restore` |
 | 前端页面 | 左栏「更多」→「感知档案」，主区域整页：**图谱**（默认）/ **列表** 两种视图 + 详情 + 搜索 + 归档抽屉 |
 | 删除语义 | `delete` 只把子树**快照进归档**，可 `restore`；永久销毁必须走 UI 的「彻底删除」并输入确认词 |
@@ -64,7 +64,7 @@ pnpm dsh --profile web --dump-config | sed -n '/== dsh-perception/,+8p'
 ```
 perception({ action: 'tree' })
 perception({ action: 'read', id: 2 })
-perception({ action: 'add', parent: 2, title: '微信', content: '- type: object\n- summary: ...' })
+perception({ action: 'add', parent: 2, title: 'WX', content: '- type: object\n- summary: ...' })
 perception({ action: 'update', id: 5, title: '...', content: '...' })
 perception({ action: 'delete', id: 5 })            # → 进归档
 perception({ action: 'archive', limit: 20 })
@@ -109,11 +109,12 @@ lib/prompt.js     系统提示词骨架块
 lib/tools.js      perception 工具
 lib/http.js       /api/perception/* 8 条 exact Fetch 路由
 lib/client.js     浏览器端：main 面板 + 「更多」菜单行
-lib/framework.txt 《感知档案通用框架 v1.0》原文
+lib/framework.txt 《感知档案通用框架 v3.0（环境中性）》原文
 ```
 
-## 与手机端的两处偏离
+## 与手机端的三处偏离
 
 1. **存储**：手机端是 SQLite（`PerceptionStore` + Room），这里换成单文件 JSON —— 外部插件不需要解析 DSH 的 storageDomain / zod 依赖，铺开成本最低；节点量级（数千）足够。
 2. **永久删除**：手机端只有「归档 / 恢复」，这里按需求补了 `purge`，仅在 UI 出现，且必须输入「删除」二字。
+3. **建档标准中性化（v3.0）**：语法不变（4 形态 / 4 层 / 统一格式 / 三问 / 扩展规则）。v1 是手机插图、v2 曾换成服务器插图，v3 回到框架自己的承诺——**一份标准服务所有环境**：L1 提示是超集且明说「脚手架、不是闭集」（`hosts / services / projects / apps.<app> / persons / events / tasks / files / inbox`），示例跨环境各取一个模具，`source` 为中性超集（`manual|agent|ssh|scan|log|screenshot`，用符合所在环境的那个）；**节点里永不写凭据值**；**附录示例是插图不是观察，永不因示例而建节点**。旧版树（v1 手机 / v2 服务器 / 更早的 system/device 布局）都仍有效、不强制搬移；每代标准原文按主版本留备份。
 

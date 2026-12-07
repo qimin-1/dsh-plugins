@@ -221,7 +221,7 @@ export function buildMemoryBlock(store, config, now = Date.now()) {
     text,
     ids,
     stats: {
-      standing: { used: standing.used, total: standing.total, budget: config.standingBudget },
+      standing: { used: standing.used, included: standing.ids.length, total: standing.total, budget: config.standingBudget },
       memory: { used: user.used, included: user.included, total: user.total, budget: config.memoryBudget },
       work: { used: work.used, included: work.included, total: work.total, budget: config.workBudget },
       self: { used: self.used, included: self.included, total: self.total, budget: config.selfBudget },

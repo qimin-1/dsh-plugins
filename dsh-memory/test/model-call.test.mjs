@@ -312,3 +312,29 @@ test('an unset effort is omitted rather than sent as an empty string', async () 
   assert.equal(seen[0].temperature, 0, 'temperature 0 is a real value and must survive')
   assert.equal('reasoningEffort' in seen[0], false, 'an empty effort must not be sent at all')
 })
+
+test('a model chosen in the panel is used by the next call, without a restart', async () => {
+  // The reported defect this feature fixes: the consolidator used one fixed
+  // model and changing it meant editing the deployment config and restarting.
+  // The choice lives in a file and is read at call time, so the proof is two
+  // calls in one process with a write between them.
+  const seen = []
+  const { ctx } = makeCtx({
+    stream: async function* (options) { seen.push(options); yield* answerStream('{"ops":[]}') },
+  })
+  const cfg = { ...withRoute(tmpdir()), provider: 'config-p', model: 'config-m' }
+  const out = apply(ctx, cfg)
+
+  await out.service.ask({ prompt: 'x' })
+  assert.equal(seen[0].provider, 'config-p')
+
+  const saved = out.service.settings.write({ provider: 'panel-p', model: 'panel-m' })
+  assert.equal(saved.ok, true)
+  await out.service.ask({ prompt: 'x' })
+  assert.equal(seen[1].provider, 'panel-p', 'the next call uses the new provider')
+  assert.equal(seen[1].model, 'panel-m', 'the next call uses the new model')
+
+  out.service.settings.write({ provider: '', model: '' })
+  await out.service.ask({ prompt: 'x' })
+  assert.equal(seen[2].provider, 'config-p', 'clearing the choice falls back to the install route')
+})

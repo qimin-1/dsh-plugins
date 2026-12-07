@@ -2,3 +2,11 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+desktop.ini
+__pycache__/
+*.pyc
+CHANGELOG_DEV.md
+DEPLOY_STATUS.md
+.task-context.md
+.env
+.env.*

@@ -51,7 +51,7 @@ function tmpStore(runNeeded = 3) {
 
 // A clearly-fake test fixture, not a usable credential: it only needs to trip
 // looksSecret's key-shaped-prefix rule so the validator's path is exercised.
-const FAKE_KEY = 'sk-TESTKEY-not-a-real-credential-0000000000000000'
+const FAKE_KEY = 'sk-test-not-a-real-credential'
 
 /* ----------------------------- S1: validation ----------------------------- */
 
@@ -327,7 +327,7 @@ test('buildOverview: an unreachable host keeps its status so it still draws dim'
 })
 
 // Regression: on the real fleet leaf nodes carry the host's ID in `host`
-// ("host:ali245") while the host node's name is "ali245"; keying buckets on name
+// ("host:relayA") while the host node's name is "relayA"; keying buckets on name
 // alone split each host into a big leaf bucket and a tiny host-node bucket.
 test('buildOverview: a leaf referencing the host by ID merges with the host node', () => {
   const g = mkHost([

@@ -82,6 +82,18 @@ export function buildStatusBlock(store, config = {}) {
     }
   }
 
+  // Structured event feed (butler design §9.1): the machine-readable candidates
+  // an orchestrator could turn into work. Surfaced as counts + the revision the
+  // agent is reasoning on; observe mode, never an order to execute.
+  try {
+    const evts = store.events ? store.events() : []
+    if (evts.length) {
+      const crit = evts.filter(e => e.severity === 'critical').length
+      const warn = evts.filter(e => e.severity === 'warning').length
+      lines.push(`事件源（observe，候选不自动执行）：共 ${evts.length} 条${crit ? ` · 严重 ${crit}` : ''}${warn ? ` · 警告 ${warn}` : ''}；详情 depgraph(action="events")。图谱 revision=${graph.revision || meta.revision || '未知'}`)
+    }
+  } catch { /* the feed is optional; a torn file must not break the prompt */ }
+
   // Choice memory: only the conventions matter in the prompt — they are the
   // decisions the user already let the system repeat without asking.
   try {

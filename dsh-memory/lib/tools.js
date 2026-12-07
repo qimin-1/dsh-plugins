@@ -14,9 +14,9 @@ import {
   STORE_USER, STORE_WORK, STORE_SELF, STORES, CORRECTION_DIM,
 } from './dims.js'
 import { ENTITY_TYPES } from './store.js'
-import { score, renderLine } from './prompt.js'
+import { score, renderLine, estimateTokens, rank } from './prompt.js'
 
-export const ACTIONS = ['add', 'list', 'search', 'entities', 'update', 'merge', 'remove', 'pin', 'stats']
+export const ACTIONS = ['add', 'list', 'search', 'entities', 'update', 'merge', 'remove', 'pin', 'archive', 'stats']
 
 /**
  * Where an `add` lands when the caller omits `dim`. The consolidator always
@@ -25,6 +25,40 @@ export const ACTIONS = ['add', 'list', 'search', 'entities', 'update', 'merge', 
  * normalised away to 事 and silently changed the caller's meaning.
  */
 const DEFAULT_DIM = { [STORE_USER]: '笔记', [STORE_WORK]: '事', [STORE_SELF]: '身份' }
+
+/**
+ * Injection budget per store, with the same fallbacks the host config uses.
+ *
+ * The tool reads `service.config`, which a minimal caller (a test, a partial
+ * config) may leave unset for some stores; falling back to the shipped defaults
+ * keeps the pressure check meaningful instead of comparing against undefined.
+ */
+const BUDGET_FALLBACK = { [STORE_USER]: 350000, [STORE_WORK]: 200000, [STORE_SELF]: 100000 }
+function budgetFor(service, store) {
+  const v = Number(service.config && service.config[store + 'Budget'])
+  return Number.isFinite(v) && v > 0 ? v : BUDGET_FALLBACK[store]
+}
+
+/**
+ * What one store currently costs to inject, measured the same way the prompt
+ * block measures it (rendered line + 1). Archived entries are excluded because
+ * they do not ride in the request — archiving is precisely how pressure is
+ * relieved without losing the fact.
+ */
+function usageOf(service, store) {
+  const rows = service.store.byStore(store)
+  let used = 0
+  for (const e of rows) used += estimateTokens(renderLine(e)) + 1
+  return { used, budget: budgetFor(service, store), count: rows.length }
+}
+
+function allUsage(service) {
+  return {
+    memory: usageOf(service, STORE_USER),
+    work: usageOf(service, STORE_WORK),
+    self: usageOf(service, STORE_SELF),
+  }
+}
 
 /** Text renderer for a tool result body. */
 function text(value) {
@@ -62,14 +96,17 @@ export function createMemoryTool(service) {
       + 'what a machine, project or past mistake is — a card probably exists). '
       + 'update = rewrite an entry in place (a 纠正 entry cannot be rewritten; add a new correction instead). '
       + 'merge = fold text into an existing entry. pin = keep it at the top of the block, read as an instruction. '
-      + 'remove = delete for real, ONLY when the user explicitly asked to forget something. '
+      + 'remove = move an entry to the recycle bin, ONLY when the user explicitly asked to forget something; the user can restore it, and only the user can delete it for good. '
+      + 'archive = stop injecting an entry without deleting it (archived:false restores it) — the safe way to relieve a full store. '
       + 'Do not add memories on your own initiative: a background pass already reads finished conversations '
-      + 'and records what matters, so adding the same fact again just duplicates it.',
+      + 'and records what matters, so adding the same fact again just duplicates it. '
+      + 'add never creates an exact duplicate (it returns the existing entry), and if a store is full it refuses '
+      + 'with the low-score entries to archive/merge/remove first — relieve the pressure, then retry.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ACTIONS, description: 'What to do.' },
-        id: { type: 'integer', description: 'add: unused. list/search: optional filter. update/merge/remove/pin: the entry id. entities: the card id.' },
+        id: { type: 'integer', description: 'add: unused. list/search: optional filter. update/merge/remove/pin/archive: the entry id. entities: the card id.' },
         store: { type: 'string', enum: STORES, description: 'For add/list/search: which store.' },
         dim: { type: 'string', description: `For add: the dimension. memory uses ${USER_DIMS.join('/')}; work uses ${WORK_DIMS.join('/')}; self uses ${SELF_DIMS.join('/')}. Defaults to 笔记 / 事 / 身份.` },
         content: { type: 'string', description: 'For add/update/merge: the text. Write facts as short standalone sentences.' },
@@ -77,6 +114,7 @@ export function createMemoryTool(service) {
         type: { type: 'string', enum: ENTITY_TYPES, description: 'For entities: only cards of this type.' },
         limit: { type: 'integer', description: 'For list/search/entities: max rows, default 30, max 200.' },
         pinned: { type: 'boolean', description: 'For pin: true to pin, false to unpin. Default true.' },
+        archived: { type: 'boolean', description: 'For archive: true to hide from injection (kept on disk), false to restore. Default true.' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -94,6 +132,33 @@ export function createMemoryTool(service) {
         const content = String(a.content || '').trim()
         if (!content) return { success: false, error: 'content is required for add' }
         const store = a.store || STORE_USER
+        // Do not create an exact duplicate. The background pass avoids repeats by
+        // seeing the whole inventory; the tool path has no such guard, so without
+        // this the agent can file the same sentence twice. Match within the store,
+        // trimmed, exactly as the Android build's manage_memory does.
+        const dup = service.store.byStore(store).find(e => String(e.content).trim() === content)
+        if (dup) {
+          return { success: true, added: dup, duplicate: true, note: 'already present in this store; not added again' }
+        }
+        // Budget pressure: when the store already fills its injection cap, refuse
+        // the add and hand back the low-score entries to relieve it, rather than
+        // silently letting the new fact push an older one out of every request.
+        // The fact is not lost — the caller archives/merges/removes and retries.
+        const u = usageOf(service, store)
+        const cost = estimateTokens(content) + 1
+        if (u.used + cost > u.budget) {
+          const candidates = rank(service.store.byStore(store))
+            .filter(e => !e.pinned)
+            .slice(-5)
+            .map(e => ({ id: e.id, dim: e.dim, content: e.content }))
+          return {
+            success: false,
+            error: `the ${store} store is full (${u.used}/${u.budget} tokens). `
+              + 'Archive (non-destructive), merge or remove low-value entries first, then retry this add.',
+            usage: `${u.used}/${u.budget}`,
+            candidates,
+          }
+        }
         const entry = service.store.add({
           content,
           dim: a.dim || DEFAULT_DIM[store],
@@ -165,6 +230,7 @@ export function createMemoryTool(service) {
           success: true,
           count: rows.length,
           total: service.store.stats(),
+          usage: allUsage(service),
           entries: rows.map(e => ({
             id: e.id, store: e.store, dim: e.dim, pinned: e.pinned,
             content: e.content, recalls: e.recalls, exposures: e.exposures,
@@ -190,7 +256,7 @@ export function createMemoryTool(service) {
       if (action === 'remove') {
         const r = service.store.remove(a.id)
         return r.ok
-          ? { success: true, removed: r.entry, note: 'deleted for real; this cannot be undone' }
+          ? { success: true, removed: r.entry, trashId: r.trashId, note: 'moved to the recycle bin; the user can restore it, and only the user can delete it for good' }
           : { success: false, error: r.error }
       }
 
@@ -199,10 +265,27 @@ export function createMemoryTool(service) {
         return r.ok ? { success: true, entry: r.entry } : { success: false, error: r.error }
       }
 
+      if (action === 'archive') {
+        // The non-destructive pressure valve. Android's tool could only relieve a
+        // full store by replace/remove (both lose or rewrite the fact); the store
+        // here already keeps an archived flag, so exposing it lets the agent stop
+        // injecting an entry without destroying it. `archived:false` brings it back.
+        const r = service.store.setArchived(a.id, a.archived !== false)
+        if (!r.ok) return { success: false, error: r.error }
+        return {
+          success: true,
+          entry: r.entry,
+          note: r.entry.archived
+            ? 'archived: kept on disk and searchable, no longer injected; restore with archived:false'
+            : 'unarchived: it will ride in every request again',
+        }
+      }
+
       if (action === 'stats') {
         return {
           success: true,
           stats: service.store.stats(),
+          usage: allUsage(service),
           entities: service.store.entityStats ? service.store.entityStats() : { total: 0, byType: {} },
           budgets: {
             memory: service.config.memoryBudget,

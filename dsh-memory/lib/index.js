@@ -13,10 +13,11 @@ import path from 'node:path'
 import os from 'node:os'
 import { MemoryStore } from './store.js'
 import { MemoryService } from './service.js'
-import { buildMemoryBlock } from './prompt.js'
+import { buildMemoryBlock, estimateTokens } from './prompt.js'
 import { score } from './prompt.js'
 import { createMemoryTool } from './tools.js'
 import { registerMemoryRoutes } from './http.js'
+import { readSettings, writeSettings } from './settings.js'
 
 export const name = 'dsh-memory'
 
@@ -154,6 +155,26 @@ export function apply(ctx, config = {}) {
   const service = new MemoryService(store, cfg)
 
   /**
+   * The consolidator's model, chosen in the panel.
+   *
+   * The plugin config is the install default; this file is the person's own
+   * choice and wins without a restart. Read on every call rather than cached:
+   * a background run happens minutes after the choice, and an in-memory copy is
+   * exactly how "I switched it but it kept using the old model" happens.
+   */
+  const settingsDir = store.dir
+  service.settings = {
+    read: () => readSettings(settingsDir),
+    write: (value) => writeSettings(settingsDir, value || {}),
+  }
+  const chosenRoute = () => {
+    const saved = readSettings(settingsDir)
+    return saved && saved.provider && saved.model
+      ? { provider: saved.provider, model: saved.model }
+      : null
+  }
+
+  /**
    * The route a background run should use, remembered rather than looked up.
    *
    * `resolveTarget` can read a route off a *live* agent, and a background run
@@ -193,6 +214,136 @@ export function apply(ctx, config = {}) {
       if (d && d.provider && d.model) return { provider: String(d.provider), model: String(d.model) }
     } catch { /* not installed */ }
     return null
+  }
+
+  /**
+   * The install's fixed route: the plugin config if it names one, otherwise the
+   * product's own default model. Both are deliberate; the session's route is
+   * only a fallback because it changes with whatever conversation is open.
+   */
+  const configRoute = () => (cfg.provider && cfg.model
+    ? { provider: String(cfg.provider), model: String(cfg.model) }
+    : null) || configuredRoute()
+
+  /** A route someone explicitly chose for this job: the panel first, then the install. */
+  const explicitRoute = () => chosenRoute() || configRoute()
+
+  /**
+   * What the next consolidation will use, and where that answer came from.
+   * `source` matters in the panel: "settings" is a choice, "session" is a
+   * fallback that can move on its own.
+   */
+  service.consolidatorInfo = () => {
+    const saved = chosenRoute()
+    if (saved) return { ...saved, source: 'settings' }
+    const fixed = configRoute()
+    if (fixed) return { ...fixed, source: 'config' }
+    if (lastRoute) return { ...lastRoute, source: 'session' }
+    return { provider: '', model: '', source: 'none' }
+  }
+
+  /** Providers and their models, for the panel's picker. */
+  service.listModelRoutes = async () => {
+    const llm = (() => { try { return ctx.get('llm') } catch { return undefined } })()
+    if (!llm || typeof llm.listProviders !== 'function') return []
+    let providers = []
+    try { providers = llm.listProviders() || [] } catch { return [] }
+    const out = []
+    for (const p of providers) {
+      const id = String((p && (p.id || p.provider)) || '')
+      if (!id) continue
+      let list = []
+      try {
+        if (typeof llm.listModels === 'function') list = await llm.listModels(id)
+      } catch { /* the provider may not enumerate; its config may still list models */ }
+      if ((!Array.isArray(list) || list.length === 0) && p && Array.isArray(p.models)) list = p.models
+      const models = (Array.isArray(list) ? list : []).map((m) => {
+        const mid = String((m && (m.id || m.model)) || m || '')
+        return { id: mid, name: String((m && (m.name || m.displayName)) || mid) }
+      }).filter((m) => m.id)
+      // A provider with no catalogue is still selectable: the host accepts any
+      // model id through the config, and hiding it would leave the picker unable
+      // to express a route that already works.
+      out.push({ id, name: String((p && (p.displayName || p.name)) || id), models })
+    }
+    return out
+  }
+
+  /**
+   * The exact block the next request will carry, plus the checks that are worth
+   * doing on that string.
+   *
+   * Read-only on purpose. It does not call `noteExposure` — looking at the
+   * preview is not the model using a memory, and counting it would let a visit
+   * to this panel reorder the archive — and it does not call the model.
+   */
+  service.preview = () => {
+    const block = buildMemoryBlock(store, cfg)
+    const text = String(block.text || '')
+    const s = block.stats || {}
+    const at = (st) => ({
+      used: Number(st && st.used) || 0,
+      included: Number(st && st.included) || 0,
+      total: Number(st && st.total) || 0,
+      budget: Number(st && st.budget) || 0,
+    })
+    const stores = [
+      { key: 'standing', label: '钉住规则', ...at(s.standing) },
+      { key: 'memory', label: '关于用户', ...at(s.memory) },
+      { key: 'work', label: '工作记录', ...at(s.work) },
+      { key: 'self', label: '关于它自己', ...at(s.self) },
+    ]
+
+    const normalize = (value) => String(value == null ? '' : value).trim().replace(/\s+/g, ' ')
+    const rows = store.all()
+    const active = rows.filter(e => !e.archived)
+    const groups = new Map()
+    for (const e of active) {
+      const body = normalize(e.content)
+      const key = `${e.store}\u0000${body}`
+      const hit = groups.get(key)
+      if (hit) hit.ids.push(e.id)
+      else groups.set(key, { store: e.store, content: body.slice(0, 120), ids: [e.id] })
+    }
+    const duplicates = [...groups.values()].filter(g => g.ids.length > 1)
+    const short = active.filter(e => normalize(e.content).length < 4)
+      .map(e => ({ id: e.id, store: e.store, dim: e.dim, content: normalize(e.content).slice(0, 40) }))
+    // `renderBlock` always takes the first entry even when it alone exceeds the
+    // cap, so an over-budget store is a real state and not an impossible one.
+    const overBudget = stores.filter(st => st.budget > 0 && st.used > st.budget)
+    const fails = (() => {
+      try { return store.fails ? store.fails() : {} } catch { return {} }
+    })()
+    const failures = Object.entries(fails)
+      .filter(([, v]) => v && Number(v.count) > 0)
+      .map(([sessionId, v]) => ({ sessionId, count: Number(v.count) || 0, reason: String(v.reason || '').slice(0, 160) }))
+
+    return {
+      ok: true,
+      text,
+      chars: text.length,
+      tokens: estimateTokens(text),
+      stores,
+      totals: {
+        entries: rows.length,
+        active: active.length,
+        archived: rows.length - active.length,
+        pinned: active.filter(e => e.pinned).length,
+        included: stores.reduce((n, st) => n + st.included, 0),
+        cut: stores.reduce((n, st) => n + Math.max(0, st.total - st.included), 0),
+        entities: store.entities ? store.entities().length : 0,
+      },
+      checks: {
+        duplicates: duplicates.slice(0, 20),
+        duplicateCount: duplicates.reduce((n, g) => n + g.ids.length - 1, 0),
+        short: short.slice(0, 20),
+        shortCount: short.length,
+        overBudget,
+        failures: failures.slice(0, 20),
+        failureCount: failures.length,
+        lastRun: service.lastRun ? service.lastRun() : null,
+      },
+    }
   }
 
   const discoverRoute = async (llm) => {
@@ -235,7 +386,7 @@ export function apply(ctx, config = {}) {
     const llm = (() => { try { return ctx.get('llm') } catch { return undefined } })()
     if (!llm) { service.noteAsk?.('no llm service'); return null }
     if (agent) rememberRoute(agent)
-    const target = resolveTarget(cfg, agent) || lastRoute || await discoverRoute(llm)
+    const target = explicitRoute() || resolveTarget(cfg, agent) || lastRoute || await discoverRoute(llm)
     if (!target) { service.noteAsk?.('no route'); return null }
     const options = {
       provider: target.provider,
@@ -288,7 +439,7 @@ export function apply(ctx, config = {}) {
             // would retire the one route that functions. (That happened: one
             // good provider was struck after a budget stop and the remaining 62
             // sessions all reported "no route".)
-            if (kind !== 'max-tokens' && !lastRoute && !configuredRoute()) {
+            if (kind !== 'max-tokens' && !lastRoute && !explicitRoute()) {
               struck.add(options.provider)
               if (discoveredRoute && discoveredRoute.provider === options.provider) discoveredRoute = false
             }

@@ -10,7 +10,7 @@
  */
 const VOLATILE_ATTRS = new Set([
   'uptime', 'diskPct', 'mtime', 'pid', 'containerId', 'reachable', 'state',
-  'expiresInDays', 'models', 'listens', 'domains',
+  'expiresInDays', 'models', 'listens', 'domains', 'procs',
 ])
 
 const ACTION = {

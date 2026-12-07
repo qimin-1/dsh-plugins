@@ -92,7 +92,7 @@ test('the host summary counts the fleet, and only the fleet', () => {
       byType: { host: 6 },
       hosts: 6,
       remoteScanned: 4,
-      online: ['jdcloud', 'ali245', 'hk', 'phone'],
+      online: ['vmB', 'relayA', 'relayB', 'phone'],
       offline: [],
       intermittentOffline: ['desktop'],
       warnings: [],
@@ -112,8 +112,8 @@ test('the host summary still reports a machine that is in the graph and down', (
     edges: [],
     stats: {
       nodes: 6, edges: 11, hard: 9, guessed: 2, byType: { host: 6 }, hosts: 6, remoteScanned: 3,
-      online: ['ali245', 'jdcloud', 'phone', 'ali112'],
-      offline: ['hk'],
+      online: ['relayA', 'vmB', 'phone', 'relayOld'],
+      offline: ['relayB'],
       intermittentOffline: [],
       warnings: [],
       isolated: [],
@@ -121,7 +121,7 @@ test('the host summary still reports a machine that is in the graph and down', (
   }
   const store = { graph: () => graph, meta: () => ({ lastScanAt: Date.now() }) }
   const block = buildStatusBlock(store, {})
-  assert.match(block, /连不上 1（hk）/)
+  assert.match(block, /连不上 1（relayB）/)
   assert.match(block, /连上但没扫 1/, 'one machine answered but did not fit the budget')
 })
 

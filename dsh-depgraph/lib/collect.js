@@ -39,17 +39,21 @@ const READ_ROOTS = [
   '/var/lib/depgraph',
 ]
 
-export function safePath(input) {
+export function safePath(input, extraRoots = []) {
   if (typeof input !== 'string' || !input) return null
   if (input.includes('\0')) return null
   const full = path.resolve(input)
   if (full.split(path.sep).includes('..')) return null
+  const extra = (Array.isArray(extraRoots) ? extraRoots : [])
+    .filter(root => typeof root === 'string' && root)
+    .map(root => path.resolve(root))
   const ok = READ_ROOTS.some(root => full === root || full.startsWith(root + path.sep))
+    || extra.some(root => full === root || full.startsWith(root + path.sep))
   return ok ? full : null
 }
 
-function readText(file, max = 256 * 1024) {
-  const full = safePath(file)
+function readText(file, max = 256 * 1024, extraRoots = []) {
+  const full = safePath(file, extraRoots)
   if (!full) return ''
   try {
     const st = fs.statSync(full)
@@ -923,6 +927,11 @@ export function mergeAgentBinaries(agents = [], binaries = []) {
 
 export const NGINX_DIRS = ['/etc/nginx/sites-enabled', '/etc/nginx/conf.d']
 export const NGINX_MAIN = '/etc/nginx/nginx.conf'
+// An empty nginxDirs means "use the defaults": [] is truthy, so a bare `||`
+// never falls back and the nginx vhosts silently stop being collected.
+export function nginxDirsOrDefault(dirs) {
+  return dirs && dirs.length ? dirs : NGINX_DIRS
+}
 
 /** `host:port`, `host`, `[::1]:80`; anything unix-socket-ish is not a TCP target. */
 export function splitHostPort(raw) {
@@ -1024,19 +1033,19 @@ export function parseNginxConf(text) {
 }
 
 /** Every nginx file we may read, main config included. */
-export function nginxFiles(dirs = NGINX_DIRS, fsLib = fs) {
+export function nginxFiles(dirs = NGINX_DIRS, fsLib = fs, extraRoots = dirs) {
   const out = []
   const main = safePath(NGINX_MAIN)
   if (main) {
     try { if (fsLib.statSync(main).isFile()) out.push(main) } catch { /* absent */ }
   }
   for (const rawDir of dirs) {
-    const dir = safePath(rawDir)
+    const dir = safePath(rawDir, extraRoots)
     if (!dir) continue
     let files = []
     try { files = fsLib.readdirSync(dir) } catch { continue }
     for (const f of files) {
-      const full = safePath(path.join(dir, f))
+      const full = safePath(path.join(dir, f), extraRoots)
       if (!full || out.includes(full)) continue
       try { if (!fsLib.statSync(full).isFile()) continue } catch { continue }
       out.push(full)
@@ -1050,11 +1059,12 @@ export function collectDomains(host, dirs = NGINX_DIRS) {
   // same server_name). They are one domain to the graph, so merge them here
   // instead of shipping duplicate rows into state.json.
   const byFqdn = new Map()
-  for (const full of nginxFiles(dirs)) {
+  const roots = Array.isArray(dirs) ? dirs : []
+  for (const full of nginxFiles(dirs, fs, roots)) {
     let st
     try { st = fs.statSync(full) } catch { continue }
     if (st.size > 256 * 1024) continue
-    for (const d of parseNginxConf(readText(full))) {
+    for (const d of parseNginxConf(readText(full, 256 * 1024, roots))) {
       const cur = byFqdn.get(d.fqdn)
       if (!cur) {
         byFqdn.set(d.fqdn, {
@@ -1086,11 +1096,12 @@ export function collectDomains(host, dirs = NGINX_DIRS) {
 export function collectNginxProxies(host, dirs = NGINX_DIRS) {
   const out = []
   const seen = new Set()
-  for (const full of nginxFiles(dirs)) {
+  const roots = Array.isArray(dirs) ? dirs : []
+  for (const full of nginxFiles(dirs, fs, roots)) {
     let st
     try { st = fs.statSync(full) } catch { continue }
     if (st.size > 512 * 1024) continue
-    const text = readText(full)
+    const text = readText(full, 256 * 1024, roots)
     for (const srv of parseNginxServers(text, parseNginxUpstreams(text))) {
       if (!srv.targets.length) continue
       const fronts = srv.listens.length ? srv.listens : [0]
@@ -1545,7 +1556,7 @@ export async function scanLocal(options = {}, deps = {}) {
     warnings.push(`agents: ${error instanceof Error ? error.message : String(error)}`)
   }
   let domains = []
-  try { domains = collectDomains(host, options.nginxDirs) } catch (error) {
+  try { domains = collectDomains(host, nginxDirsOrDefault(options.nginxDirs)) } catch (error) {
     warnings.push(`domains: ${error instanceof Error ? error.message : String(error)}`)
   }
   let certs = []
@@ -1564,7 +1575,7 @@ export async function scanLocal(options = {}, deps = {}) {
   }
   let nginxProxies = []
   try {
-    nginxProxies = collectNginxProxies(host, options.nginxDirs || NGINX_DIRS)
+    nginxProxies = collectNginxProxies(host, nginxDirsOrDefault(options.nginxDirs))
   } catch (error) {
     warnings.push(`nginx proxies: ${error instanceof Error ? error.message : String(error)}`)
   }

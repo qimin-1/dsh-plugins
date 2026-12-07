@@ -103,6 +103,7 @@ function routeTable({ store, service, config, scoreOf }) {
           entries: entries.map(e => view(e, scoreOf)),
           entities: store.entities ? store.entities() : [],
           entityStats: store.entityStats ? store.entityStats() : { total: 0, byType: {} },
+          trash: store.trashStats ? store.trashStats() : { entries: 0, entities: 0, total: 0 },
           // Which sessions have unprocessed turns is a question the panel can
           // only answer if it can see both sides: the logs on disk and the
           // marks in the store. `sessions` below is the answer, computed by the
@@ -121,6 +122,7 @@ function routeTable({ store, service, config, scoreOf }) {
         enabled: config.enabled,
         stats: store.stats(),
         entityStats: store.entityStats ? store.entityStats() : { total: 0, byType: {} },
+        trash: store.trashStats ? store.trashStats() : { entries: 0, entities: 0, total: 0 },
         budgets: {
           memory: config.memoryBudget,
           work: config.workBudget,
@@ -135,6 +137,9 @@ function routeTable({ store, service, config, scoreOf }) {
         // previous build could not distinguish.
         fails: store.fails ? store.fails() : {},
         lastConsolidation: service.lastRun(),
+        // The route the next run will take, and whether that is a choice
+        // ("settings" / "config") or a fallback that can move with the session.
+        consolidator: service.consolidatorInfo ? service.consolidatorInfo() : undefined,
       }),
     },
     {
@@ -222,7 +227,52 @@ function routeTable({ store, service, config, scoreOf }) {
         if (!id) return json({ ok: false, error: 'id is required' }, 400)
         const r = store.remove(id)
         if (!r.ok) return json({ ok: false, error: r.error }, 404)
-        return json({ ok: true, removed: view(r.entry, scoreOf) })
+        return json({ ok: true, removed: view(r.entry, scoreOf), trashId: r.trashId, trashed: true })
+      },
+    },
+    {
+      // Read-only: the exact injected block plus per-store budget/truncation and
+      // the cheap self-checks. No model call, no exposure counters touched.
+      path: '/api/memory/preview',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async () => {
+        if (!service.preview) return json({ ok: false, error: 'preview is not available' }, 501)
+        return json(service.preview())
+      },
+    },
+    {
+      // The recycle bin. GET lists it; POST acts on it. `restore` puts a record
+      // back, `purge` erases one for good, `empty` clears a half or the whole bin.
+      path: '/api/memory/trash',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: async (req) => {
+        const method = String((req && req.method) || 'GET').toUpperCase()
+        if (!store.listTrash) return json({ ok: false, error: 'the recycle bin is not available' }, 501)
+        if (method === 'GET') return json({ ok: true, ...store.listTrash() })
+        const body = await readBody(req)
+        const action = String(body.action || '')
+        const kind = body.kind === 'entity' ? 'entity' : 'entry'
+        if (action === 'restore') {
+          const id = num(body.id)
+          if (!id) return json({ ok: false, error: 'id is required' }, 400)
+          const r = store.restoreTrash(kind, id)
+          if (!r.ok) return json({ ok: false, error: r.error }, 404)
+          return json({ ok: true, restored: r.entry ? view(r.entry, scoreOf) : r.entity })
+        }
+        if (action === 'purge') {
+          const id = num(body.id)
+          if (!id) return json({ ok: false, error: 'id is required' }, 400)
+          const r = store.purgeTrash(kind, id)
+          if (!r.ok) return json({ ok: false, error: r.error }, 404)
+          return json({ ok: true, purged: { trashId: r.trashId, kind } })
+        }
+        if (action === 'empty') {
+          const r = store.emptyTrash(body.kind)
+          return json({ ok: true, removed: r.removed })
+        }
+        return json({ ok: false, error: 'action must be restore, purge or empty' }, 400)
       },
     },
 
@@ -283,8 +333,84 @@ function routeTable({ store, service, config, scoreOf }) {
         if (!store.removeEntity) return json({ ok: false, error: 'entities are not available' }, 501)
         const r = store.removeEntity(id)
         if (!r.ok) return json({ ok: false, error: r.error }, 404)
-        return json({ ok: true, removed: r.entity })
+        return json({ ok: true, removed: r.entity, trashId: r.trashId, trashed: true })
       },
+    },
+
+    /* ------------------------------- backup ---------------------------------- */
+    {
+      // A file, not a JSON body: the panel saves it with the browser's own
+      // download and the filename carries the date, so two backups from
+      // different days cannot overwrite each other on the way out.
+      path: '/api/memory/export',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async () => {
+        const doc = store.exportArchive()
+        const stamp = new Date(doc.exportedAt).toISOString().replace(/[:]/g, '-').slice(0, 16)
+        return new Response(JSON.stringify(doc, null, 2), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'content-disposition': `attachment; filename="dsh-memory-${stamp}.json"`,
+            'cache-control': 'no-store',
+          },
+        })
+      },
+    },
+    {
+      // Merge, never replace — the store owns that decision and its doc comment
+      // says why. The route only refuses a document that is not a backup at all.
+      path: '/api/memory/import',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (req) => {
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object' || !Array.isArray(body.entries)) {
+          return json({ ok: false, error: 'expected a memory backup with an entries array' }, 400)
+        }
+        return json(store.importArchive(body))
+      },
+    },
+
+    /* --------------------------- consolidator model -------------------------- */
+    {
+      // One path, two verbs: the panel reads the current choice and writes a new
+      // one. The route table is keyed by path, so two entries here would collide
+      // on a live reload.
+      path: '/api/memory/settings',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: async (req) => {
+        if (!service.settings) return json({ ok: false, error: 'settings are not available' }, 501)
+        const method = String((req && req.method) || 'GET').toUpperCase()
+        if (method === 'GET') {
+          const saved = service.settings.read()
+          return json({
+            ok: true,
+            saved: { provider: saved.provider, model: saved.model },
+            error: saved.error,
+            effective: service.consolidatorInfo ? service.consolidatorInfo() : undefined,
+          })
+        }
+        const body = await readBody(req)
+        const result = service.settings.write({ provider: body.provider, model: body.model })
+        if (!result.ok) return json({ ok: false, error: result.error }, 400)
+        return json({
+          ok: true,
+          saved: result.settings,
+          effective: service.consolidatorInfo ? service.consolidatorInfo() : undefined,
+        })
+      },
+    },
+    {
+      path: '/api/memory/models',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async () => json({
+        ok: true,
+        providers: service.listModelRoutes ? await service.listModelRoutes() : [],
+      }),
     },
   ]
 }

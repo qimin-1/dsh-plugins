@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
   color:var(--p-fg3);font-size:11.5px;font-weight:500;cursor:pointer;transition:background .12s,color .12s}
 .dshp-segBtn:hover{color:var(--p-fg)}
 .dshp-segBtn.on{background:var(--p-accent-soft);color:#12409c;font-weight:650}
-.dshp-graphWrap{flex:1;position:relative;overflow:hidden;min-height:0;cursor:grab;
+.dshp-graphWrap{flex:1;position:relative;overflow:hidden;min-height:0;cursor:grab;touch-action:none;
   background-color:var(--p-bg);
   background-image:radial-gradient(circle at 1px 1px, #dfe4ec 1px, transparent 0);
   background-size:22px 22px}
@@ -615,8 +615,8 @@ window.__ModuleLoader__.load({
 
         useEffect(() => { void reload(0) }, [])
 
-        // On a phone the whole tree never fits at a readable size, so open it
-        // two levels deep: roots plus their children, grandchildren collapsed.
+        // On a narrow viewport the whole tree never fits at a readable size, so
+        // open it two levels deep: roots plus their children, grandchildren collapsed.
         const narrowInitRef = useRef(false)
         useEffect(() => {
           if (narrowInitRef.current || !nodes.length || !isNarrowScreen()) return
@@ -731,22 +731,117 @@ window.__ModuleLoader__.load({
           setView({ k, x: mx - (mx - v.x) * (k / v.k), y: my - (my - v.y) * (k / v.k) })
         }, [])
 
-        useEffect(() => {
-          if (mode !== 'graph') return
-          const el = graphWrapRef.current
+        // Wheel and touch gestures are bound from the canvas ref, not from an
+        // effect keyed on `mode`. The panel mounts while the tree is still
+        // loading, so on the first effect pass the canvas does not exist yet; a
+        // one-shot effect never runs again and the gestures stay dead until
+        // list/graph is toggled. Binding on attach also rebinds after toggles
+        // and unbinds when the canvas unmounts.
+        const graphOffRef = useRef(null)
+        const attachGraphWrap = useCallback((el) => {
+          if (graphOffRef.current) {
+            graphOffRef.current()
+            graphOffRef.current = null
+          }
+          graphWrapRef.current = el
           if (!el) return
+          const clampK = (k) => Math.max(0.24, Math.min(2.4, k))
           const onWheel = (e) => {
             e.preventDefault()
             const r = el.getBoundingClientRect()
             const mx = e.clientX - r.left
             const my = e.clientY - r.top
+            // deltaMode 1/2 = lines/pages (Firefox and some mice); normalise to
+            // pixels so one notch feels the same everywhere.
+            const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1
             const v = viewRef.current
-            const k = Math.max(0.24, Math.min(2.4, v.k * Math.exp(-e.deltaY * 0.0016)))
+            const k = clampK(v.k * Math.exp(-e.deltaY * unit * 0.0016))
             setView({ k, x: mx - (mx - v.x) * (k / v.k), y: my - (my - v.y) * (k / v.k) })
           }
           el.addEventListener('wheel', onWheel, { passive: false })
-          return () => el.removeEventListener('wheel', onWheel)
-        }, [mode])
+
+          // Touch: one finger pans, two fingers pinch-zoom around their
+          // midpoint (and pan with it). A tap still reaches the node's click
+          // handler; once a drag passes the slop we preventDefault so the
+          // browser does not also synthesise a click after the pan.
+          let touch = null
+          const beginOne = (t) => {
+            touch = { mode: 'one', x: t.clientX, y: t.clientY, v: viewRef.current, moved: false }
+          }
+          const beginTwo = (a, b) => {
+            touch = {
+              mode: 'two',
+              d0: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+              mx: (a.clientX + b.clientX) / 2,
+              my: (a.clientY + b.clientY) / 2,
+              v: viewRef.current,
+            }
+          }
+          const onTouchStart = (e) => {
+            if (e.touches.length >= 2) {
+              e.preventDefault()
+              beginTwo(e.touches[0], e.touches[1])
+            } else if (e.touches.length === 1) {
+              beginOne(e.touches[0])
+            }
+          }
+          const onTouchMove = (e) => {
+            if (!touch) return
+            if (e.touches.length >= 2) {
+              if (touch.mode !== 'two') beginTwo(e.touches[0], e.touches[1])
+              e.preventDefault()
+              const a = e.touches[0]
+              const b = e.touches[1]
+              const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1
+              const mx = (a.clientX + b.clientX) / 2
+              const my = (a.clientY + b.clientY) / 2
+              const v = touch.v
+              const k = clampK(v.k * (d / touch.d0))
+              // Keep the world point that was under the starting midpoint
+              // anchored under the current midpoint, so pinch and drag combine.
+              setView({
+                k,
+                x: mx - ((touch.mx - v.x) / v.k) * k,
+                y: my - ((touch.my - v.y) / v.k) * k,
+              })
+              return
+            }
+            const t = e.touches[0]
+            if (!t) return
+            if (touch.mode === 'two') {
+              // One finger lifted mid-pinch: carry on as a pan.
+              beginOne(t)
+              return
+            }
+            const dx = t.clientX - touch.x
+            const dy = t.clientY - touch.y
+            if (!touch.moved && Math.hypot(dx, dy) < 6) return
+            touch.moved = true
+            e.preventDefault()
+            setView({ k: touch.v.k, x: touch.v.x + dx, y: touch.v.y + dy })
+          }
+          const onTouchEnd = (e) => {
+            if (!touch) return
+            if (e.touches.length >= 2) { beginTwo(e.touches[0], e.touches[1]); return }
+            if (e.touches.length === 1) {
+              if (touch.mode === 'two') beginOne(e.touches[0])
+              return
+            }
+            touch = null
+          }
+          el.addEventListener('touchstart', onTouchStart, { passive: false })
+          el.addEventListener('touchmove', onTouchMove, { passive: false })
+          el.addEventListener('touchend', onTouchEnd)
+          el.addEventListener('touchcancel', onTouchEnd)
+
+          graphOffRef.current = () => {
+            el.removeEventListener('wheel', onWheel)
+            el.removeEventListener('touchstart', onTouchStart)
+            el.removeEventListener('touchmove', onTouchMove)
+            el.removeEventListener('touchend', onTouchEnd)
+            el.removeEventListener('touchcancel', onTouchEnd)
+          }
+        }, [])
 
         const fitSigRef = useRef('')
 
@@ -1060,7 +1155,7 @@ window.__ModuleLoader__.load({
             ))
           }
 
-          return h('div', { className: 'dshp-graphWrap', ref: graphWrapRef, onMouseDown: startPan },
+          return h('div', { className: 'dshp-graphWrap', ref: attachGraphWrap, onMouseDown: startPan },
             h('svg', { className: 'dshp-graph' },
               h('g', { transform: `translate(${view.x},${view.y}) scale(${view.k})` }, items),
             ),
@@ -1148,7 +1243,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dshp-emptyIcon' }, h(Icon, { name: 'tree', size: 26 })),
               h('div', { className: 'dshp-emptyTitle' }, '先读标准，再建第一个域'),
               h('div', { className: 'dshp-emptyBody' },
-                '_framework 里是《通用框架》：4 种数据形态、4 层树、统一节点格式、三个归档问题。看完从 apps / persons / events / tasks / inbox 里挑一个开始。'),
+                '_framework 里是《通用框架》：4 种数据形态、4 层树、统一节点格式、三个归档问题。看完从 hosts / services / projects / persons / events / tasks / inbox 里挑一个开始。'),
               h('button', { className: 'dshp-btn primary', onClick: () => { if (frameworkId) selectNode(frameworkId) } },
                 h(Icon, { name: 'lock', size: 13 }), '打开 _framework'),
             )
@@ -1196,7 +1291,7 @@ window.__ModuleLoader__.load({
               selectedId === frameworkId
                 ? h('div', { className: 'dshp-notice' },
                     h(Icon, { name: 'lock', size: 13 }),
-                    h('span', null, '这是固定的《感知档案通用框架 v1.0》，全体只读：不可改名、不可删除、不可加子节点。'),
+                    h('span', null, '这是固定的《感知档案通用框架》（随插件版本换代），全体只读：不可改名、不可删除、不可加子节点。'),
                   )
                 : null,
               h('textarea', {
@@ -1204,7 +1299,7 @@ window.__ModuleLoader__.load({
                 value: draft.content,
                 readOnly: selectedId === frameworkId,
                 spellCheck: false,
-                placeholder: '- type: object\n- summary: 一句话说明现状\n- updated: 2026-10-28 | source: manual | confidence: high',
+                placeholder: '- type: object\n- summary: 一句话说明现状\n- updated: 2026-11-27 | source: manual | confidence: high',
                 onChange: (e) => { setDraft({ ...draft, content: e.target.value }); setDirty(true) },
               }),
             ),

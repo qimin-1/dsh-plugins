@@ -96,7 +96,7 @@ const service = new MemoryService(store, config)
 // A short conversation with two things clearly worth keeping and one line that
 // is pure narration. A working consolidator keeps the first two and drops it.
 const conversation = [
-  { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '我的笔记本是 Ubuntu 26.04，主机名 lan105。' }] },
+  { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '我的笔记本是 Ubuntu 26.04，主机名 laptopA。' }] },
   { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '记下了。' }] },
   { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '以后回答我问题，先给结论再展开，别铺垫。' }] },
   { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '明白，先说结论。' }] },
@@ -122,9 +122,9 @@ const text = entries.map((e) => e.content).join(' ')
 const checks = [
   ['the run produced a usable answer', result.hadAnswer === true],
   ['at least one memory was written', entries.length >= 1],
-  ['the environment fact was kept', /ubuntu|lan105/i.test(text)],
+  ['the environment fact was kept', /ubuntu|laptopA/i.test(text)],
   ['the style preference was kept', /结论|铺垫/.test(text)],
-  ['no harness plumbing leaked into a memory', !/<system-reminder|<hindsight_pages/.test(text)],
+  ['no harness plumbing leaked into a memory', !/<system-reminder|<notesKb_pages/.test(text)],
   ['the cursor advanced past what was read', Number(store.cursors()['e2e-session'] || 0) === conversation.length],
   ['the run report is on disk', fs.existsSync(path.join(dir, 'last-run.json'))],
 ]
