@@ -18,6 +18,7 @@ import { score } from './prompt.js'
 import { createMemoryTool } from './tools.js'
 import { registerMemoryRoutes } from './http.js'
 import { readSettings, writeSettings } from './settings.js'
+import { scopedPromptText } from './session-scope.js'
 
 export const name = 'dsh-memory'
 
@@ -56,6 +57,12 @@ export const DEFAULT_CONFIG = {
   sessionsDir: '',
   /** Off switches both the injection and the background pass. */
   enabled: true,
+  /**
+   * Inject the host memory block into Bot (teamkit-*) sessions too. Off by
+   * default: a Bot is a scoped persona, and the operator's standing rules and
+   * personal archive must not become every Bot's opening context.
+   */
+  injectIntoBots: false,
   /** Prompt section order. Depgraph is 56, perception 55; memory goes later so it reads as context. */
   promptOrder: 60,
   /**
@@ -500,13 +507,20 @@ export function apply(ctx, config = {}) {
       () => ctx.systemPrompt.section({
         name: 'memory.longterm',
         order: cfg.promptOrder,
-        text: () => {
-          const block = buildMemoryBlock(store, cfg)
-          // Exposure is a measurement, not a vote — see store.js. Recording it
-          // must never change the ordering it was computed from.
-          try { store.noteExposure(block.ids) } catch { /* measurement only */ }
-          return block.text
-        },
+        // Bot sessions are silent by default (see session-scope.js): a room
+        // member must not receive the operator's whole personal archive and
+        // pinned standing instructions on every wake. `injectIntoBots` is an
+        // explicit opt-in for a deployment that wants the old behaviour.
+        text: scopedPromptText({
+          injectIntoBots: cfg.injectIntoBots === true,
+          body: () => {
+            const block = buildMemoryBlock(store, cfg)
+            // Exposure is a measurement, not a vote — see store.js. Recording it
+            // must never change the ordering it was computed from.
+            try { store.noteExposure(block.ids) } catch { /* measurement only */ }
+            return block.text
+          },
+        }),
       }),
       'dsh-memory: prompt section',
     )

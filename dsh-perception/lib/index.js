@@ -7,6 +7,7 @@
  * section, the tool and every route; the data file stays on disk.
  */
 import { PerceptionStore } from './store.js'
+import { scopedPromptText } from './session-scope.js'
 import { buildSkeletonBlock } from './prompt.js'
 import { createPerceptionTool } from './tools.js'
 import { registerPerceptionRoutes } from './http.js'
@@ -36,7 +37,11 @@ export function apply(ctx, config = {}) {
     () => ctx.systemPrompt.section({
       name: 'perception.records',
       order: cfg.promptOrder,
-      text: () => buildSkeletonBlock(store, cfg),
+      // A Bot sees its room, not the operator's machine map (see session-scope.js).
+      text: scopedPromptText({
+        injectIntoBots: cfg.injectIntoBots === true,
+        body: () => buildSkeletonBlock(store, cfg),
+      }),
     }),
     'dsh-perception: prompt section',
   )

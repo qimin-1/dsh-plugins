@@ -8,6 +8,7 @@
  */
 import { fileURLToPath } from 'node:url'
 import { DepgraphStore } from './store.js'
+import { scopedPromptText } from './session-scope.js'
 import { DepgraphService } from './service.js'
 import { buildStatusBlock } from './prompt.js'
 import { createDepgraphTool } from './tools.js'
@@ -187,7 +188,11 @@ export function apply(ctx, config = {}) {
     () => ctx.systemPrompt.section({
       name: 'depgraph.sandbox',
       order: cfg.promptOrder,
-      text: () => buildStatusBlock(store, cfg),
+      // A Bot gets no machine dependency sandbox in its opening context.
+      text: scopedPromptText({
+        injectIntoBots: cfg.injectIntoBots === true,
+        body: () => buildStatusBlock(store, cfg),
+      }),
     }),
     'dsh-depgraph: prompt section',
   )
