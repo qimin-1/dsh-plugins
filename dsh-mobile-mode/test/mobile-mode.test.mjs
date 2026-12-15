@@ -52,7 +52,7 @@ test('0.2.1 adds a coarse-pointer touch layer without touching layout', () => {
   assert.doesNotMatch(layer[1], /(^|[;{\s])(left|right|top|bottom):/)
 })
 
-test('package version is 0.2.1', () => {
+test('package version is 0.3.0', () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.version, '0.2.1')
+  assert.equal(pkg.version, '0.3.0')
 })

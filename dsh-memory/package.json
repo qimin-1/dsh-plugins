@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "长期记忆：三份记忆每轮全量注入，后台从会话日志自动整理",
   "type": "module",
@@ -27,11 +27,11 @@
     "replay": "node test/replay_span.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.3 <0.3.0"
+    "dsh": ">=0.3.0-rc.2 <0.4.0"
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.1-rc.3 <0.3.0"
+      "dsh": ">=0.3.0-rc.2 <0.4.0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"

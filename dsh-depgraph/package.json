@@ -1,6 +1,6 @@
 {
   "name": "dsh-depgraph",
-  "version": "1.11.3",
+  "version": "1.12.0",
   "license": "MIT",
   "icon": "icon.svg",
   "description": "依赖沙盘：扫描本机与远程依赖图，3D 星场视图，改动前先算影响面",
@@ -29,11 +29,11 @@
     "test": "node --test test/*.test.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.3 <0.3.0"
+    "dsh": ">=0.3.0-rc.2 <0.4.0"
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.1-rc.3 <0.3.0"
+      "dsh": ">=0.3.0-rc.2 <0.4.0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"

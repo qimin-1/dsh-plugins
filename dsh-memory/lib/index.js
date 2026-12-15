@@ -218,7 +218,10 @@ export function apply(ctx, config = {}) {
   const configuredRoute = () => {
     try {
       const d = ctx.get('agentDefaultModel')
-      if (d && d.provider && d.model) return { provider: String(d.provider), model: String(d.model) }
+      // DSH 0.3.0: agentDefaultModel became a service whose selection is read
+      // through currentSelection(). Older hosts exposed provider/model directly.
+      const sel = d && typeof d.currentSelection === 'function' ? d.currentSelection() : d
+      if (sel && sel.provider && sel.model) return { provider: String(sel.provider), model: String(sel.model) }
     } catch { /* not installed */ }
     return null
   }

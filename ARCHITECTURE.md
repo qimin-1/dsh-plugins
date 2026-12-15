@@ -105,7 +105,7 @@ create a node.
 
 ## Known boundaries
 
-- These plugins target DSH `0.2.x`. A `0.3.0` release may change the patch
+- These plugins target DSH `0.3.0-rc.2` (`>=0.3.0-rc.2 <0.4.0`). A `0.4.0` release may change the patch
   surface; the `engines.dsh` range is what prevents a silent break.
 - `dsh-depgraph` needs SSH access to the hosts it should scan. Without
   credentials it still builds a local-only graph — that is a normal mode, not a

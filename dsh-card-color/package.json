@@ -1,6 +1,6 @@
 {
   "name": "dsh-card-color",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "AI 回复卡片配色：柔和马卡龙预设，跟随亮/暗主题自动切换",
   "type": "module",
   "main": "lib/index.js",
@@ -50,13 +50,13 @@
       }
     },
     "engines": {
-      "dsh": ">=0.2.1-rc.2"
+      "dsh": ">=0.3.0-rc.2 <0.4.0"
     }
   },
   "peerDependencies": {
-    "react": "^18.2.0",
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-client-locale": "^0.2.1-rc.3"
+    "react": "^19.3.1",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.2"
   },
   "scripts": {
     "check": "node --check lib/index.js && node --check lib/client.js"
@@ -79,5 +79,8 @@
     "@deepseek-ai/dsh-client-locale": {
       "optional": true
     }
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.4.0"
   }
 }

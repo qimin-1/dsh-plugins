@@ -8,7 +8,7 @@ source, so an upstream upgrade cannot overwrite them.
 
 | Tool | Version | Why |
 |---|---|---|
-| DeepSeek Harness | `>=0.2.1-rc.2` for the UI plugins, `>=0.2.1-rc.3` for depgraph / memory / perception | declared in each `package.json` under `engines.dsh` |
+| DeepSeek Harness | `>=0.3.0-rc.2 <0.4.0` for all plugins except `dsh-usage-monitor` | declared in each `package.json` under `engines.dsh` |
 | Node.js | 20 or newer | the test runner uses the built-in `node --test` |
 | npm | ships with Node | used only for publishing |
 
