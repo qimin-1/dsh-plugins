@@ -1,5 +1,7 @@
 # dsh-usage-monitor
 
+[简体中文](README.zh.md)
+
 Floating **usage dashboard** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): a collapsible panel showing your Go / DeepSeek / New API usage in the corner of the app.
 
 ## Features

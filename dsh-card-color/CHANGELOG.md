@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 — 2026-12-15
+
+- DSH 0.3.0-rc.2 compatibility: `engines.dsh` moved to `>=0.3.0-rc.2 <0.4.0`, peer dependencies updated to the 0.3.0-rc.2 line. No behavior change.
+
 ## 0.1.4 — 2026-10-26
 
 **The colours actually apply now.**

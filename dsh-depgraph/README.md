@@ -1,5 +1,7 @@
 # dsh-depgraph
 
+[简体中文](README.zh.md)
+
 **Dependency Sandbox for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** — a dependency graph of your real estate that is *scanned* rather than maintained, drawn as a 3D starfield, and queryable by the agent through a tool it must call before touching anything.
 
 
@@ -420,3 +422,7 @@ npm test
 ## Licence
 
 MIT.
+
+## Compatibility
+
+v1.12.0 (2026-12-15) adds DSH 0.3.0-rc.2 support: `engines.dsh` is now `>=0.3.0-rc.2 <0.4.0`. Behavior is otherwise unchanged.

@@ -1,20 +1,20 @@
 # dsh-card-color
 
+[English](README.md)
+
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的回复卡片颜色 插件。
 
 ## 安装
 
-``bash
+```bash
 dsh plugin --profile web add dsh-card-color
-``
-
+```
 ## 开发
 
-``bash
+```bash
 npm run check
 npm publish --registry https://registry.npmjs.org
-``
-
+```
 ## 许可证
 
 MIT
@@ -33,3 +33,7 @@ MIT
 ## 兼容性（v0.1.4，2026-10-26）
 
 v0.1.3 只修了元数据；在 DSH 0.2.x 上颜色仍然不生效，因为核心已经不读 `--dsh-card-*` 变量，AI 回复也不再是卡片容器。v0.1.4 自己把卡片样式注入到 `[data-chat-flow-kind="assistant-step"]`，并且改用主题服务（`getTheme().active.colorScheme`）判断深浅，不再探测 `body` 的背景色——壁纸会把 body 变透明，那套判断会误报。
+
+## 兼容性（v0.1.5，2026-12-15）
+
+v0.1.5 适配 DSH 0.3.0-rc.2：`engines.dsh` 改为 `>=0.3.0-rc.2 <0.4.0`，peerDependencies 升级到 0.3.0-rc.2 线（`react` ^19.3.1、`@deepseek-ai/cordis` ~4.2.0、`@deepseek-ai/dsh-client-locale` 0.3.0-rc.2）。业务行为无变化。

@@ -1,5 +1,7 @@
 # dsh-wallpaper-plus
 
+[简体中文](README.zh.md)
+
 Fullscreen wallpaper for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): import an **image or short video** as the app background, with auto dark-mode on video import and a video-audio toggle.
 
 ## Features
@@ -47,3 +49,7 @@ Originally written for DSH 0.1.x. v0.1.3 fixes two 0.2.x incompatibilities (meta
 ## Compatibility (v0.1.4, 2026-10-26)
 
 v0.1.3 only fixed metadata; on DSH 0.2.x the wallpaper still never appeared, because every level of the shell paints an opaque background and hid the `z-index:-1` layer. v0.1.4 makes those surfaces see-through (`body > div:has([class*="frame"])` and `[class*="frame"] [class*="root"]` included), lays a translucent veil over the image so text stays legible, keeps cards and the composer translucent with a backdrop blur, and mirrors the active theme onto `<html data-dsh-wallpaper-dark>` so the veil flips between white and black.
+
+## Compatibility (v0.1.5, 2026-12-15)
+
+v0.1.5 adds DSH 0.3.0-rc.2 support: `engines.dsh` is now `>=0.3.0-rc.2 <0.4.0` and peer dependencies move to the 0.3.0-rc.2 line (`react` ^19.3.1, `@deepseek-ai/cordis` ~4.2.0, `@deepseek-ai/dsh-client-locale` 0.3.0-rc.2). No behavior change.

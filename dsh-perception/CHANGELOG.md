@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 — 2026-12-15
+
+- DSH 0.3.0-rc.2 compatibility: `engines.dsh` moved to `>=0.3.0-rc.2 <0.4.0`. No behavior change.
+
 ## 1.3.3 — 2026-11-28
 
 **触屏手势补上：单指拖动平移、双指捏合缩放。** 用户报「还有触屏也用不了」。图谱原来只有 mouse 的 `onMouseDown` 平移和 `wheel` 缩放，没有任何 touch 监听；`.dshp-graph` 虽然有 `touch-action:none`，但没有处理事件，所以手指既拖不动也缩不了。

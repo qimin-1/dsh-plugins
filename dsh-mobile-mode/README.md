@@ -1,96 +1,99 @@
 # dsh-mobile-mode
 
-给 **DeepSeek Harness (DSH) Web 端**补手机布局的插件。以前是靠改核心源码（`ui-layout` / `ui-settings-general` 的四个文件）实现，每次 DSH 升级都会被覆盖；这个插件把同样的效果做成**独立插件**，升级 DSH 不用再补源码。
+[简体中文](README.zh.md)
 
-## 效果（只在视口 < 768px 生效）
+A plugin that adds a phone layout to the **DeepSeek Harness (DSH) web UI**. Previously this was done by editing core source files (four files in `ui-layout` / `ui-settings-general`) and was wiped on every DSH upgrade; this plugin packages the same effect as an **independent plugin**, so upgrading DSH no longer requires re-patching source.
 
-- **单列外壳与侧栏抽屉**：DSH 0.2.3 起由核心自带（`data-sidebar-drawer`、遮罩 z-index 70、`selectPanel` 自动收起），本插件**不再重复实现**，也不再覆盖 `sidebarCol` —— 早期版本正因为覆盖了它，导致核心的折叠按钮被遮住、"点了没反应、只有屏幕变暗"。
-- 设置面板变成**全屏 + 顶部横向可滑动标签条**（不再是 800px 宽的桌面弹窗挤在手机里）。
-- 手机触摸层：所有按钮/页签/菜单项最小 36px 热区（页签 40px），密集面板里 9–10.5px 的微量文字提到 11.5px。**只在 `pointer: coarse` 且 < 768px 时生效**。
-- 桌面端（≥ 768px）**完全不受影响**。
+## Effects (active only below a 768px viewport)
 
-## 原理（为什么升级不会丢）
+- **Single-column shell & sidebar drawer**: provided by DSH core since 0.2.3 (`data-sidebar-drawer`, backdrop z-index 70, `selectPanel` auto-collapse); this plugin **no longer re-implements it** and no longer overrides `sidebarCol` — early versions did, which hid the core collapse button and caused "click does nothing, only the screen dims".
+- Settings panel becomes **fullscreen + a horizontally scrollable top tab strip** (no longer an 800px-wide desktop dialog squeezed into a phone).
+- Phone touch layer: every button/tab/menu item gets a minimum 36px hit area (40px for tabs), and 9–10.5px micro-text in dense panels is raised to 11.5px. **Active only with `pointer: coarse` and below 768px.**
+- Desktop (≥768px) is **completely unaffected**.
 
-不碰任何核心源码，全部通过公开扩展点实现：
+## How it works (why upgrades don't lose it)
 
-1. `package.json` 里声明 `dsh.client`（`platform: web`），DSH Web 宿主会把 `lib/client.js` 作为客户端模块加载（官方 [Client 模块](https://github.com/deepseek-ai/deepseek-harness) 机制，`/plugins/??<pkg>/client.js` 路由）。
-2. 客户端模块 `apply(ctx)` 用 `ctx.slots.inject("shell.overlay")` + `ctx.slots.register(...)` 往 **`shell.overlay`** 这个 root 作用域槽位注册一个组件。
-3. 该组件**只注入一段 `<style>`**，不渲染任何 UI、不接管抽屉状态：
+No core source is touched; everything uses public extension points:
+
+1. `package.json` declares `dsh.client` (`platform: web`); the DSH web host loads `lib/client.js` as a client module (the official [Client module](https://github.com/deepseek-ai/deepseek-harness) mechanism, `/plugins/??<pkg>/client.js` route).
+2. The client module's `apply(ctx)` uses `ctx.slots.inject("shell.overlay")` + `ctx.slots.register(...)` to register a component into the root-scope **`shell.overlay`** slot.
+3. That component only injects a `<style>` block; it renders no UI and does not own drawer state:
 
    ```js
    ctx.slots.inject("shell.overlay", () => ctx.slots.register(
      { name: "shell.overlay", id: "mobile-mode", order: 100 },
-     MobileShell   // 只返回 <style data-dsh-mobile-mode>
+     MobileShell   // only returns <style data-dsh-mobile-mode>
    ))
    ```
 
-4. 设置面板用核心自带的稳定锚点 `[data-shortcut-modal="settings"]` 做全屏化，不依赖哈希类名。
-5. 手机触摸层用通用选择器（`button` / `[role=tab]` / `[role=menuitem]` / `a[href]`）提升热区，因此对**所有插件**生效，包括第三方插件市场。
+4. The settings panel uses the core's stable anchor `[data-shortcut-modal="settings"]` for fullscreen, not hash-based class names.
+5. The phone touch layer uses generic selectors (`button` / `[role=tab]` / `[role=menuitem]` / `a[href]`) to enlarge hit areas, so it applies to **all plugins**, including the third-party plugin market.
 
-依赖的 DOM 锚点只有两个核心语义：
-`[data-shortcut-modal="settings"]`、`[data-shell-overlay]`。
+Only two core DOM anchors are relied on:
+`[data-shortcut-modal="settings"]` and `[data-shell-overlay]`.
 
-## 安装
+## Install
 
 ```bash
-# 1. 把本目录放到 DSH 机器上，例如 /path/to/mobile-mode-plugin
-# 2. 在 Web profile 里把它登记为依赖（link: 本地目录）并加入 bundles
-#    ~/.dsh/profiles/web/package.json：
+# 1. Put this directory on the DSH machine, e.g. /path/to/mobile-mode-plugin
+# 2. Register it as a dependency (link: local dir) and add it to bundles in the Web profile
+#    ~/.dsh/profiles/web/package.json:
 #      "dependencies":   { "dsh-mobile-mode": "link:/path/to/mobile-mode-plugin" }
 #      "dsh.profile.bundles": [ ..., "dsh-mobile-mode" ]
-# 3. 安装依赖
+# 3. Install dependencies
 cd ~/.dsh/profiles/web && pnpm install --no-frozen-lockfile
-#    （profile 的 lockfile 里还没有这个 link 依赖，不带该参数会被 frozen-lockfile 拦下；
-#      无 TTY 的环境还要加 --config.confirmModulesPurge=false，或者在 CI=true 下运行）
-# 4. 重启
+#    (profile lockfile lacks this link dependency; without the flag frozen-lockfile stops it;
+#     in no-TTY environments also add --config.confirmModulesPurge=false or run with CI=true)
+# 4. Restart
 systemctl restart dsh-web
 ```
 
-也可以走官方 CLI：`dsh plugin --profile web add dsh-mobile-mode`（发布到 npm 后）。
+The official CLI also works: `dsh plugin --profile web add dsh-mobile-mode` (once published to npm).
 
-> 当前部署（笔记本）就是按上面登记的，`node_modules/dsh-mobile-mode` 是指向插件目录的软链，与 `dsh-companion` 同一形态。
+## Verify
 
-## 验证
+1. Switch a phone / browser devtools to 390×844:
+   - chat area is full width, core's own collapse button is at top-left;
+   - click it → sidebar drawer slides out + backdrop; click backdrop to close;
+   - open settings → panel fills the screen, tabs at the top.
+2. Switch back to 1440×900: sidebar is 280px as normal, no regression.
 
-1. 手机/浏览器开发者工具切到 390×844：
-   - 对话区满宽，左上角有核心自己的折叠按钮；
-   - 点它 → 侧栏抽屉滑出 + 遮罩；点遮罩收起；
-   - 打开设置 → 面板占满屏幕、标签在顶部横排。
-2. 切回 1440×900：侧栏 280px 正常、无回归。
+## Relation to source patches
 
-## 与源码补丁的关系
+- This plugin **replaces** `patch-9/10/11/12` (which directly edited `ui-layout` and `ui-settings-general` source). Since 2026-10-26 those four source edits have been reverted and rebuilt; do not enable both (they stack two copies of CSS).
+- If a DSH upgrade changes `[data-shortcut-modal="settings"]` (unlikely), the plugin silently degrades — no error, just the settings panel is no longer fullscreen.
 
-- 本插件**已替代** `patch-9/10/11/12`（那套是直接改 `ui-layout` 与 `ui-settings-general` 源码）。
-  2026-10-26 起笔记本上的四处源码改动已回退、重新构建；两者不要再同时启用（会叠出两份 CSS）。
-- 若某次 DSH 升级改动了 `[data-shortcut-modal="settings"]`（概率低），插件会自动"静默降级"——不会报错，只是设置面板不再全屏。
+## What to do after upgrading DSH
 
-## 升级 DSH 之后要不要做什么
+Nothing. The plugin lives in the profile, not in the source tree; `pnpm build` and source upgrades do not touch it. Only two cases need action: ① the profile's `node_modules` was reinstalled (rerun install); ② the settings-panel anchor changed.
 
-不用。插件在 profile 里，不在源码树里，`pnpm build` / 升级源码都不会碰它。
-只有两种情况需要动：① profile 的 `node_modules` 被重装（重跑安装步骤）；② 设置面板的锚点变了。
+**Measured**: DSH `0.2.1-rc.2`, `0.2.1-rc.3` and `0.2.3-alpha.2` all worked directly.
 
-**实测记录**：DSH `0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.3-alpha.2` 三次都直接可用。
+## Version history
 
-## 版本历史
+### 0.3.0 — 2026-12-15
 
-### 0.2.1 — 手机触摸层
-只加了 `@media (max-width:767px) and (pointer:coarse)` 一节：按钮/页签/菜单项 36px（页签 40px）最小热区、链接徽标 24px、密集面板 9–10.5px 文字提到 11.5px。
-真实 390×844 冷启动实测：Superagent 小热区 19 → 0；插件市场 199 → 9（剩下 9 个是 12px 的仓库徽标链接）；Bot 小字 35 处 → 1 处。
+DSH 0.3.0-rc.2 compatibility: `engines.dsh` changed to `>=0.3.0-rc.2 <0.4.0` (also in `dsh.engines`); behavior unchanged.
 
-### 0.2.0 — 把抽屉还给核心
-DSH 0.2.3 起核心自己就有手机抽屉（视口 < 768 时 `data-sidebar-drawer`，侧栏 absolute z71，遮罩 z70，`selectPanel` 自动收起）。
-0.1.x 仍保留自建的抽屉，并把 `sidebarCol` 覆盖成 `display:none` 只认插件自己的属性——**这就是"官方折叠按钮点了没反应、只有屏幕变暗"的根因**：
-核心状态已经变成"展开"，而插件的 `display:none` 让侧栏宽度为 0。
-0.2.0 删掉了自建抽屉、半圆把手、`coreToggle`、重复遮罩与层级覆盖，只保留设置面板全屏。
+### 0.2.1 — Phone touch layer
 
-### 0.1.1 — 修复手机“更多 → 插件”只变暗
-把侧栏层级抬到核心遮罩之上，删除重复 scrim，并在选择菜单项/插件后关闭抽屉。
-（0.2.0 之后这一节整体被核心接管，仅作历史记录。）
+Added only one `@media (max-width:767px) and (pointer:coarse)` block: buttons/tabs/menu items get a 36px (tabs 40px) minimum hit area, link badges 24px, and dense-panel 9–10.5px text is raised to 11.5px.
+Real 390×844 cold-start measurement: Superagent small targets 19 → 0; plugin market 199 → 9 (remaining 9 are 12px repo badge links); Bot small text 35 → 1.
+
+### 0.2.0 — Giving the drawer back to core
+
+Since DSH 0.2.3 core has its own phone drawer (below 768px: `data-sidebar-drawer`, sidebar absolute z71, backdrop z70, `selectPanel` auto-collapse).
+0.1.x kept its own drawer and overrode `sidebarCol` to `display:none` recognizing only its own attribute — **that was the root cause of "the official collapse button does nothing, only the screen dims"**: core state became "expanded" while the plugin's `display:none` made the sidebar width 0.
+0.2.0 removed the custom drawer, half-circle handle, `coreToggle`, duplicate backdrop and z-index overrides, keeping only the fullscreen settings panel.
+
+### 0.1.1 — Fixed phone "More → Plugins" only dimming
+
+Raised the sidebar layer above the core backdrop, removed the duplicate scrim, and closed the drawer after selecting a menu item/plugin. (After 0.2.0 this whole area is handled by core; kept as history only.)
 
 ```bash
 npm test
 ```
 
-## 许可
+## License
 
-内部使用；按需可开源（无第三方依赖，纯 React + CSS）。
+MIT

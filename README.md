@@ -1,6 +1,6 @@
 # dsh-plugins
 
-[参与开发](CONTRIBUTING.md) · [架构](ARCHITECTURE.md) · [安全](SECURITY.md)
+[English](README.en.md) · [参与开发](CONTRIBUTING.md) · [架构](ARCHITECTURE.md) · [安全](SECURITY.md)
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 8 个插件，全部以 **cordis 补丁**形式安装：不改 DSH 核心源码，DSH 升级不会被覆盖，每个插件都能单独装、单独卸。
 
@@ -84,7 +84,7 @@ dsh plugin --profile web add dsh-memory
 
 装完去 DSH 的设置面板找对应开关（如 `设置 → 通用 → 回复卡片配色`）。
 
-**每个插件的具体配置、权限要求和已知限制，看各自目录下的 README**：有中文版的看 `README.zh.md`，`dsh-mobile-mode` 和 `dsh-perception` 只有中文 `README.md`。
+**每个插件的具体配置、权限要求和已知限制，看各自目录下的 README**：`README.md` 为英文、`README.zh.md` 为中文。
 
 ## 仓库结构
 

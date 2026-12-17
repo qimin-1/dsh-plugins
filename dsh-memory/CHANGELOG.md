@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- DSH 0.3.0-rc.2 compatibility: `engines.dsh` moved to `>=0.3.0-rc.2 <0.4.0`; `agentDefaultModel` is now read through `currentSelection()` (with a fallback for older hosts).
+
 ## 0.2.0 — 2026-11-27
 
 **Two things the memory panel could not answer: what exactly goes into the

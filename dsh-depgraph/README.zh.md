@@ -1,5 +1,7 @@
 # dsh-depgraph
 
+[English](README.md)
+
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的**依赖沙盒**：把你这台机器上的真实依赖关系**扫出来**（而不是手工维护），画成 3D 星空，并给 agent 一个「改这里会影响谁」的工具。
 
 
@@ -250,6 +252,32 @@ HARD RULE: any change touching a port, tunnel, relay/upstream, domain, certifica
 
 每次扫描都跟上一张图做 diff，忽略易变属性（pid、运行时长、磁盘占用、证书剩余天数、可达性），所以重扫不会狼来了。真变化按 新增 / 消失 / 变更 / 新增关系 / 断掉关系 报告。精简版 diff 会持久化，所以刷新页面后还能看到「变了什么」。
 
+### 事件源（1.10.0）
+
+diff 是给人看的散文；编排器需要机器可读的契约。每次扫描后，`lib/events.js` 从扫描已证明的内容（diff + 确定性审计 + 新鲜度）派生一串**结构化、幂等的事件**，追加到 `events.jsonl`：
+
+```json
+{
+  "event_id": "stable hash of source|node|type|change-digest",
+  "event_type": "cert_expiring",
+  "logical_node_id": "cert:ds.example/cert",
+  "graph_revision": "a1b2c3d4e5f6a7b8",
+  "observed_at": 1795423434727,
+  "severity": "critical",
+  "evidence": ["证书 … 只剩 3 天"],
+  "recommended_action": "renew_certificate",
+  "source": "depgraph"
+}
+```
+
+十二种事件类型覆盖管家文档第一批（§9.1）：`cert_expiring`、`dangling_ref`、`port_conflict`、`hard_link_broken`、`config_drift`、`graph_stale`、`scan_failed`、`entity_added`、`entity_removed`、`entity_changed`、`relation_added`、`relation_removed`。同一条件轮询两次得到同一 `event_id`，因此只存一次；事件流有上限（默认 2000，`events.cap`），截断行会被跳过、绝不致命。每个真正的新事件也会在 cordis seam `ctx.emit('depgraph/event', e)` 上广播，进程内桥可以 `ctx.on('depgraph/event', …)` 而无需轮询。可用 `depgraph(action="events")`（过滤：`event_type`、`severity`、`node`、`since`、`limit`）、`GET /api/depgraph/events` 或页面的**事件**面板读回。**观察模式**：事件只是编排器转成工单的候选——插件绝不因它执行任何动作。证据逐 token 脱敏，句子中引用的密钥绝不泄漏。
+
+同一消费者还顺带拿到两个结构化字段：
+
+- **`graph_revision`** — `graphRevision(graph)` 对排序后的节点 `id|type` 与边 `from|type|to|hard` 做哈希（排除易变属性），所以结构不变则 revision 不变、任何漂移都会改变它。它携带在 `graph`/`meta` 与每个结构返回值里，让调用方把授权绑定到它所推理的精确快照。
+- **`touches {writes, reads}`** — `plan`/`gate` 暴露一次改动直接修改的逻辑节点 id（`writes`）以及验证者必须复查的下游受影响项（`reads`）。未来执行器把它们当资源锁键：写集相交的任务串行；只读诊断并行。depgraph 暴露集合，不强制执行锁。
+
+
 ## 3D 页面
 
 整页 canvas，完全自绘 —— 没有图形库、没有 CSS 框架、没有外部资源。
@@ -394,3 +422,7 @@ npm test
 ## 许可证
 
 MIT。
+
+## 兼容性
+
+v1.12.0（2026-12-15）适配 DSH 0.3.0-rc.2：`engines.dsh` 改为 `>=0.3.0-rc.2 <0.4.0`。其余行为不变。

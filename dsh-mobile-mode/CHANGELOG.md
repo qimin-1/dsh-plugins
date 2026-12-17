@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- DSH 0.3.0-rc.2 compatibility: `engines.dsh` moved to `>=0.3.0-rc.2 <0.4.0`. No behavior change.
+
 ## 0.2.1
 
 **Touch and size layer for phones, applied to every plugin including third-party

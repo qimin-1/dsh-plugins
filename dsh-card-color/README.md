@@ -1,5 +1,7 @@
 # dsh-card-color
 
+[简体中文](README.zh.md)
+
 Assistant **reply-card color** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): choose a soft-pastel color preset for the AI reply cards, with auto-follow-theme (light uses the light pair, dark uses the dark pair).
 
 ## Features
@@ -46,3 +48,7 @@ Originally written for DSH 0.1.x. v0.1.3 fixes two 0.2.x incompatibilities (meta
 ## Compatibility (v0.1.4, 2026-10-26)
 
 v0.1.3 only fixed metadata; on DSH 0.2.x the colors still had no effect, because the core no longer reads the `--dsh-card-*` variables and assistant replies are not card containers. v0.1.4 injects the card style itself onto `[data-chat-flow-kind="assistant-step"]`, and resolves light/dark through the theme service (`getTheme().active.colorScheme`) instead of probing `body`'s background color, which a wallpaper makes transparent.
+
+## Compatibility (v0.1.5, 2026-12-15)
+
+v0.1.5 adds DSH 0.3.0-rc.2 support: `engines.dsh` is now `>=0.3.0-rc.2 <0.4.0` and peer dependencies move to the 0.3.0-rc.2 line (`react` ^19.3.1, `@deepseek-ai/cordis` ~4.2.0, `@deepseek-ai/dsh-client-locale` 0.3.0-rc.2). No behavior change.

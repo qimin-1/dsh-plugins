@@ -1,20 +1,20 @@
 # dsh-wallpaper-plus
 
+[English](README.md)
+
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的壁纸增强 插件。
 
 ## 安装
 
-``bash
+```bash
 dsh plugin --profile web add dsh-wallpaper-plus
-``
-
+```
 ## 开发
 
-``bash
+```bash
 npm run check
 npm publish --registry https://registry.npmjs.org
-``
-
+```
 ## 许可证
 
 MIT
@@ -33,3 +33,7 @@ MIT
 ## 兼容性（v0.1.4，2026-10-26）
 
 v0.1.3 只修了元数据；在 DSH 0.2.x 上壁纸仍然完全不显示，因为外壳每一层都是不透明白底，把 `z-index:-1` 的图层整个盖住了。v0.1.4 把这些表面改成透明（包括 `body > div:has([class*="frame"])` 与 `[class*="frame"] [class*="root"]`），在图上一层半透明纱保证文字可读，卡片与输入框半透明加背景模糊，并把当前主题镜像到 `<html data-dsh-wallpaper-dark>`，让纱层在白/黑之间自动切换。
+
+## 兼容性（v0.1.5，2026-12-15）
+
+v0.1.5 适配 DSH 0.3.0-rc.2：`engines.dsh` 改为 `>=0.3.0-rc.2 <0.4.0`，peerDependencies 升级到 0.3.0-rc.2 线（`react` ^19.3.1、`@deepseek-ai/cordis` ~4.2.0、`@deepseek-ai/dsh-client-locale` 0.3.0-rc.2）。业务行为无变化。

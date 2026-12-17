@@ -1,5 +1,7 @@
 # dsh-memory
 
+[简体中文](README.zh.md)
+
 Long-term memory for DeepSeek Harness, in the shape a companion assistant needs
 rather than the shape a search index needs.
 
@@ -349,7 +351,7 @@ picks it up instead of overwriting it with its cached copy.
 
 | | |
 |---|---|
-| unit + integration tests | **202**, green on Windows and Linux (incl. 23 star-chart math tests + a glass-contrast regression test) |
+| unit + integration tests | **236**, green on Windows and Linux (incl. 23 star-chart math tests + a glass-contrast regression test) |
 | live probe (both platforms) | **11/11** — section registered at order 60, tool registered, all three stores rendered, correction dated, pinned entry lifted, budgets reported, delete op dropped |
 | prompt section in a real session | **verified** — the block appears in a real session's system prompt at the documented position, all three stores and all three vocabularies present |
 | **automatic consolidation, real machine** | **verified** — 68 real session logs read from disk with no live agent, **68 of 68 sessions, 0 failing**: **192 memories** (memory 63, work 107 — 事 59 / 判 29 / 序 19, self 22) and **132 entity cards** (技术 37, 项目 34, 失败经验 28, 地点 16, 任务 11, 人物 3, 结论 3). 66,126 characters, 344 per entry, 0 exact duplicates, all 22 `self` entries first person |
@@ -444,3 +446,7 @@ since it was written).
    (an unbounded card list would compete with the memories for the same budget)
    and is the next thing to design rather than patch. The tool description says so
    explicitly, so the agent knows to look rather than assume it knows nothing.
+
+## Compatibility
+
+v0.3.0 (2026-12-15) adds DSH 0.3.0-rc.2 support: `engines.dsh` is now `>=0.3.0-rc.2 <0.4.0`; `agentDefaultModel` is read as a service through `currentSelection()` with a fallback for older hosts. Behavior is otherwise unchanged.

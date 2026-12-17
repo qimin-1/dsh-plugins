@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.0 — 2026-12-15
+
+- DSH 0.3.0-rc.2 compatibility: `engines.dsh` moved to `>=0.3.0-rc.2 <0.4.0`. No behavior change.
+
 ## 1.11.3 — 2026-11-27
 
 **按主机覆盖扫描身份，让「以普通用户能登、但看不到 root 进程」的机器也能扫出内部。** laptopA（Linux）日常用普通用户登录且 sudo 要密码，`ss -p`/unit 归属读不到 → 端口有、服务节点派生不出来（服务数为 0）。新增 `remoteScan.overrides: { <alias>: { user, identityFile } }`：只给扫描器的 ssh argv 追加 `-l/-i`，日常别名与配置不变；user/identityFile 均做格式校验，`execFile` 保持 argv 不经过 shell。`remoteArgs()` 导出以便单测（不启动 ssh）。**305 → 306（+1，0 失败）**：默认不加 `-l`、覆盖值进 argv 且 alias 不变、恶意 user/换行路径被丢弃。部署侧同时在 hostA 更新了 relayB/laptopA 的 known_hosts 旧指纹（两台均为已知合法换钥：relayB 系统更新重生成、laptopA 重装 Linux）。

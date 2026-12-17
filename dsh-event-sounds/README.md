@@ -1,5 +1,7 @@
 # dsh-event-sounds
 
+[简体中文](README.zh.md)
+
 Event notification sounds for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), synthesized with **WebAudio** (no audio assets): play a cue when a task completes, a question is asked, or an approval is requested.
 
 ## Features
@@ -45,3 +47,7 @@ Originally written for DSH 0.1.x. v0.1.3 fixes two 0.2.x incompatibilities (meta
 ## Compatibility (v0.1.4, 2026-10-26)
 
 v0.1.3 only fixed metadata; on DSH 0.2.x the sounds never fired, because the 0.1.x event names are gone. v0.1.4 listens to `api-session/status` through `ctx.remote.$on` — the Host emits that event and only the remote bridge delivers it, a plain `ctx.on` stays silent — and detects questions/approvals through the `data-question-key` / `data-approval-key` DOM anchors.
+
+## Compatibility (v0.1.5, 2026-12-15)
+
+v0.1.5 adds DSH 0.3.0-rc.2 support: `engines.dsh` is now `>=0.3.0-rc.2 <0.4.0` and peer dependencies move to the 0.3.0-rc.2 line (`react` ^19.3.1, `@deepseek-ai/cordis` ~4.2.0, `@deepseek-ai/dsh-client-locale` 0.3.0-rc.2). No behavior change.
